@@ -63,7 +63,7 @@ week, and the coach. Recorded on the live site with Claude Haiku 5.5, answers in
 
 - Meals, photos (as small thumbnails), profile, goals and the coach conversation live in
   IndexedDB, in your browser. One button deletes them all from this device.
-- The API key is encrypted at rest under a non-extractable WebCrypto key (llm-connect's
+- The API key is encrypted at rest with PQBox under a device key in IndexedDB (llm-connect's
   `secureStorage`), and kept for the tab only unless you choose to remember it. The GitHub token
   is encrypted the same way (llm-connect's `sealedStore`).
 - The only things sent anywhere are your meal descriptions, photos, recordings and coach
