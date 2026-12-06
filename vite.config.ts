@@ -11,7 +11,7 @@ import { defineConfig, type Plugin } from "vite";
 
 export const CSP = [
   "default-src 'none'",
-  "script-src 'self'",
+  "script-src 'self' 'wasm-unsafe-eval'",
   "style-src 'self'",
   "connect-src 'self' https: http://localhost:* http://127.0.0.1:* data: blob:",
   "img-src 'self' blob: data:",
