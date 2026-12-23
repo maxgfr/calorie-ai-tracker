@@ -62,8 +62,8 @@ const secrets = sealedStore({ dbName: "calorie-ai-tracker-sealed" });
 const TOKEN = "github-token";
 
 /**
- * Every page of maxgfr.github.io shares this origin's storage quota: once another site
- * has used it up (or the browser blocks site data), writes are refused. Said, not hidden.
+ * Once the origin's storage quota is used up (at the old address, every page of maxgfr.github.io
+ * shared it) or the browser blocks site data, writes are refused. Said, not hidden.
  */
 export const NOT_STORED = "Not saved: this site's storage in your browser is full or blocked.";
 export const STORED_FOR_PAGE =

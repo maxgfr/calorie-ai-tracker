@@ -1,5 +1,5 @@
 /**
- * Relative paths (the site lives under /calorie-ai-tracker/) and a CSP
+ * Relative paths (the site works under any base) and a CSP
  * injected into the built page.
  *
  * The CSP lets the page call any https API (your AI provider, models.dev) and

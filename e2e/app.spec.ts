@@ -122,7 +122,7 @@ test("goals persist after a reload", async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
-test("a full storage (every maxgfr.github.io page shares it): says what is not saved", async ({
+test("a full storage (at the old address, many sites shared it): says what is not saved", async ({
   page,
 }) => {
   const errors: string[] = [];
