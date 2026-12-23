@@ -12,7 +12,8 @@
       "!test-results",
       "!playwright-report",
       "!public/models.json",
-      "!public/move.html"
+      "!public/move.html",
+      "!public/about"
     ]
   },
   "formatter": {

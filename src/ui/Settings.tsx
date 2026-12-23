@@ -401,6 +401,10 @@ export function Settings() {
         ·{" "}
         <a className="underline" href="./demo.mp4" target="_blank" rel="noreferrer">
           Demo video
+        </a>{" "}
+        ·{" "}
+        <a className="underline" href="./about/" target="_blank" rel="noreferrer">
+          About
         </a>
       </p>
     </>

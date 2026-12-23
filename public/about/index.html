@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>About Calorie AI Tracker: how the estimates work</title>
+<meta name="description" content="How the app turns a photo or a sentence into calories and macros, which AI models it works with, what is sent to them, what it costs and how far to trust it.">
+<link rel="canonical" href="https://calorie-ai-tracker.maxgfr.fr/about/">
+<link rel="alternate" hreflang="en" href="https://calorie-ai-tracker.maxgfr.fr/about/">
+<link rel="alternate" hreflang="fr" href="https://calorie-ai-tracker.maxgfr.fr/about/fr/">
+<link rel="alternate" hreflang="x-default" href="https://calorie-ai-tracker.maxgfr.fr/about/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Calorie AI Tracker">
+<meta property="og:title" content="About Calorie AI Tracker: how the estimates work">
+<meta property="og:description" content="How the app turns a photo or a sentence into calories and macros, which AI models it works with, what is sent to them, what it costs and how far to trust it.">
+<meta property="og:url" content="https://calorie-ai-tracker.maxgfr.fr/about/">
+<meta property="og:image" content="https://calorie-ai-tracker.maxgfr.fr/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:locale" content="en_US">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"WebApplication","name":"Calorie AI Tracker","url":"https://calorie-ai-tracker.maxgfr.fr/","description":"How the app turns a photo or a sentence into calories and macros, which AI models it works with, what is sent to them, what it costs and how far to trust it.","image":"https://calorie-ai-tracker.maxgfr.fr/og.png","applicationCategory":"HealthApplication","operatingSystem":"Any","inLanguage":["en"],"isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"EUR"},"sameAs":"https://github.com/maxgfr/calorie-ai-tracker","author":{"@type":"Person","name":"Maxime Golfier","url":"https://maxgfr.fr/"}}</script>
+<link rel="icon" href="../icon.svg">
+<style>
+:root{color-scheme:light dark;--accent:#0f766e;--bg:#fff;--fg:#17181c;--soft:#5a5d66;--line:#e3e4e8}
+@media (prefers-color-scheme:dark){:root{--accent:color-mix(in oklab,#0f766e 45%,#fff);--bg:#121317;--fg:#eceded;--soft:#a5a8b1;--line:#2b2d34}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:1.0625rem/1.6 system-ui,sans-serif}
+main,header,footer{max-width:42rem;margin:0 auto;padding:0 1.25rem}header{display:flex;align-items:center;gap:.75rem;padding-top:2rem}
+header img{width:2.5rem;height:2.5rem;border-radius:.5rem}header a.name{color:inherit;font-weight:600;text-decoration:none}header a.lang{margin-left:auto}
+h1{font-size:clamp(1.75rem,1.3rem + 2vw,2.5rem);line-height:1.15;letter-spacing:-.02em;margin:2.5rem 0 1rem;text-wrap:balance}
+h2{font-size:1.25rem;line-height:1.3;margin:2.5rem 0 .5rem}h3{font-size:1.0625rem;margin:1.25rem 0 .25rem}p{margin:.5rem 0;text-wrap:pretty}ul{padding-left:1.25rem}li{margin:.25rem 0}
+a{color:var(--accent);text-underline-offset:.2em}a:focus-visible{outline:3px solid var(--accent);outline-offset:3px;border-radius:.25rem}
+a.open{display:inline-block;margin:1.25rem 0;padding:.75rem 1.25rem;border-radius:.625rem;background:var(--accent);color:var(--bg);font-weight:600;text-decoration:none}
+footer{margin-top:3rem;padding-top:1.25rem;padding-bottom:3rem;border-top:1px solid var(--line);color:var(--soft)}
+</style>
+</head>
+<body>
+<header><img src="../icon.svg" alt="" width="40" height="40"><a class="name" href="../">Calorie AI Tracker</a><a class="lang" hreflang="fr" lang="fr" href="fr/">En français</a></header>
+<main>
+<h1>Log a meal in one sentence</h1>
+<p>Calorie AI Tracker is a food diary where you do not search a database for every ingredient. You write “2 scrambled eggs, a slice of buttered sourdough and a latte”, or take a photo of the plate, or say it aloud. An AI model lists the foods with their portions, calories, protein, carbohydrates and fat.</p>
+<p>You check the list before it is saved. Any line can be changed by hand, or in words: “it was a double portion”.</p>
+<p><a class="open" href="../">Open Calorie AI Tracker</a></p>
+<h2>You bring the AI model</h2>
+<p>The app has no model of its own. You connect one with your key: OpenAI, Anthropic, Google, Mistral and other compatible providers, or a local server such as Ollama or LM Studio on the same computer. The provider bills you for the requests, at its own rates; the app itself is free.</p>
+<p>A photo needs a model that can see, and a recording needs one that can hear or a provider that can transcribe. Without any model, you can still enter meals by hand.</p>
+<h2>Following your day and your week</h2>
+<p>Today&#x27;s page shows the calories against your goal and the balance of protein, carbohydrates and fat. The week page adds the daily average, the days close to the goal and your logging streak.</p>
+<p>For the goals, you can give your sex, age, height, weight and activity. A standard formula gives a starting point, the model adjusts it to your notes and explains why, and you keep the last word on every number. You can also ask the coach a question about the week: it reads your logged meals before answering.</p>
+<h2>What leaves your device</h2>
+<p>Meals, small versions of the photos, your profile and your conversations are kept in your browser. When you ask for an estimate, the text, the photo or the recording goes to the provider you chose. A question to the coach also sends your profile, your goals and the meals of the week. Nothing goes to the author of the app.</p>
+<p>To use several devices, you can turn on a sync that writes one file in a private GitHub repository you own.</p>
+<h2>How far to trust the numbers</h2>
+<p>These are estimates. A photo does not show the oil in the pan, and a portion judged by eye can be off by a lot. Use them to see a trend over the week. This is not medical advice: with diabetes, a pregnancy, an eating disorder or a diet set by a doctor, ask a professional.</p>
+<h2>What it needs</h2>
+<p>A recent browser and an internet connection for the AI requests. The camera and the microphone are asked for only when you use them. The interface is in English. Meals can be described in another language, and you can choose the language of the answers.</p>
+<h2>Questions</h2>
+<h3>Is it free?</h3>
+<p>The app is free and open source. The AI provider you connect may charge for each request. A local model costs nothing per request.</p>
+<h3>Can it look up a brand or a restaurant dish?</h3>
+<p>Yes, with a model whose provider offers web search. It then looks for the published nutrition facts first.</p>
+<h3>Will I lose my diary if I clear my browser?</h3>
+<p>Yes, unless you downloaded a copy or turned on the GitHub sync. Both are in the settings.</p>
+<h3>Is my API key safe?</h3>
+<p>It is encrypted on your device and kept for the open tab only, unless you ask the app to remember it.</p>
+</main>
+<footer>
+<p><a href="https://github.com/maxgfr/calorie-ai-tracker">Source code on GitHub</a>. Made by <a href="https://maxgfr.fr/">Maxime Golfier</a>.</p>
+<p>Other apps: <a href="https://goodscan.maxgfr.fr/">goodscan</a>, <a href="https://cadence.maxgfr.fr/">Cadence</a>, <a href="https://medoc-ai.maxgfr.fr/">Medoc</a>, <a href="https://lastdone.maxgfr.fr/">lastdone</a>.</p>
+</footer>
+</body>
+</html>

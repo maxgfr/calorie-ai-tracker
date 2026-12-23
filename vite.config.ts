@@ -21,10 +21,7 @@ export const CSP = [
   "form-action 'none'",
 ].join("; ");
 
-const DESCRIPTION =
-  "AI calorie tracker that runs in your browser: log meals by text, photo or voice, follow your week against your goals, ask an AI coach. Bring your own model; your data stays on your device.";
-
-/** The CSP and the page's meta tags, in the build only. */
+/** The CSP and the referrer policy, in the build only. What describes the page is in index.html. */
 function head(): Plugin {
   return {
     name: "head",
@@ -33,9 +30,6 @@ function head(): Plugin {
       const tags = [
         `<meta http-equiv="Content-Security-Policy" content="${CSP}" />`,
         `<meta name="referrer" content="no-referrer" />`,
-        `<meta name="description" content="${DESCRIPTION}" />`,
-        `<meta property="og:title" content="calorie-ai-tracker" />`,
-        `<meta property="og:description" content="${DESCRIPTION}" />`,
       ].join("\n    ");
       const charset = '<meta charset="UTF-8" />';
       return html.replace(charset, `${charset}\n    ${tags}`);
