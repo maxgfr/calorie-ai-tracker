@@ -164,7 +164,9 @@ export function Week({ date }: { date?: string | undefined }) {
           icon="spark"
           disabled={week.logged === 0}
           onClick={() =>
-            askCoach("Review my week: what went well, what should I change next week?")
+            thisWeek
+              ? askCoach("Review my week: what went well, what should I change next week?")
+              : askCoach(`Review my week of ${range}: what went well, what should I change?`, start)
           }
         >
           Ask the coach about this week

@@ -2,7 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { MockLanguageModelV4 } from "ai/test";
 import { type LlmSettings, resolveCapabilities } from "llm-connect";
 import { baselineGoals } from "../data/energy";
-import { DEFAULT_PROFILE } from "../data/model";
+import { DEFAULT_PROFILE, type Entry } from "../data/model";
+import { weekSummary } from "../data/stats";
 import { AiError, aiError } from "./call";
 import { coachInstructions, coachReply } from "./coach";
 import { suggestGoals } from "./goals";
@@ -250,6 +251,23 @@ describe("coach", () => {
     const s = coachInstructions(context, "fr");
     expect(s).toContain("2000 kcal");
     expect(s).toContain("French");
+  });
+
+  test("a question about an earlier week carries that week, next to the current one", () => {
+    const stew: Entry = {
+      id: "1",
+      date: "2026-10-20",
+      time: 1,
+      mealType: "dinner",
+      title: "Stew",
+      items: [{ name: "Beef", quantity: "1", kcal: 600, protein: 40, carbs: 10, fat: 30 }],
+      source: "manual",
+    };
+    const about = { week: weekSummary([stew], "2026-10-19", context.goals), entries: [stew] };
+    const s = coachInstructions({ ...context, about }, "en");
+    expect(s).toContain("2026-10-20 dinner: Stew");
+    expect(s).toContain("Meals this week:\n- none yet");
+    expect(coachInstructions(context, "en")).not.toContain("earlier week");
   });
 
   /** A model streaming `words`, then finishing for `finish` (none: the stream is cut). */

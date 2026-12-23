@@ -19,6 +19,11 @@ export function addDays(key: string, n: number): string {
   return dayKey(d);
 }
 
+/** The key, or the day a date that does not exist falls on: 31 February is 3 March. */
+export function realDay(key: string): string {
+  return dayKey(parseDay(key));
+}
+
 /** Monday of the key's week. */
 export function weekStart(key: string): string {
   const day = parseDay(key).getDay();

@@ -30,7 +30,7 @@ function View({ route }: { route: Route }) {
     case "goals":
       return <Goals />;
     case "coach":
-      return <Coach ask={route.ask} />;
+      return <Coach ask={route.ask} week={route.week} />;
     case "settings":
       return <Settings />;
     default:

@@ -4,7 +4,7 @@ import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { AiError, canSearch } from "../ai/call";
 import { coachReply } from "../ai/coach";
-import { weekStart } from "../data/dates";
+import { addDays, weekStart } from "../data/dates";
 import * as db from "../data/db";
 import { type AnswerEnd, type ChatMessage, newId } from "../data/model";
 import { streak, weekSummary } from "../data/stats";
@@ -31,7 +31,14 @@ const END_NOTES: Record<AnswerEnd, string> = {
 /** The composer grows with its text up to this height, then scrolls. */
 const COMPOSER_MAX = 160;
 
-export function Coach({ ask }: { ask?: string | undefined }) {
+export function Coach({
+  ask,
+  week: asked,
+}: {
+  ask?: string | undefined;
+  /** A day of the week the question is about, when it is not the current one. */
+  week?: string | undefined;
+}) {
   const { entries, profile, goals, settings, revision, today } = useApp();
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState("");
@@ -45,21 +52,46 @@ export function Coach({ ask }: { ask?: string | undefined }) {
   const abort = useRef<AbortController | null>(null);
   const composer = useRef<HTMLTextAreaElement>(null);
   const reveal = useRef<string | null>(null);
-  const asked = useRef(false);
+  const handed = useRef(false);
+  /** Messages the storage refused so far. */
+  const unsaved = useRef(new Map<string, ChatMessage>());
+  const [notKept, setNotKept] = useState(false);
 
   const context = useMemo(() => {
     const start = weekStart(today);
     const week = weekSummary(entries, start, goals);
     const inWeek = entries.filter((e) => e.date >= start);
-    return { profile, goals, week, today, entries: inWeek, streak: streak(entries, today) };
-  }, [entries, profile, goals, today]);
+    const other = asked ? weekStart(asked) : start;
+    const about =
+      other === start
+        ? {}
+        : {
+            about: {
+              week: weekSummary(entries, other, goals),
+              entries: entries.filter((e) => e.date >= other && e.date <= addDays(other, 6)),
+            },
+          };
+    return {
+      profile,
+      goals,
+      week,
+      today,
+      entries: inWeek,
+      streak: streak(entries, today),
+      ...about,
+    };
+  }, [entries, profile, goals, today, asked]);
 
   // Read again after a sync brings messages from another device.
   // biome-ignore lint/correctness/useExhaustiveDependencies: re-read on each sync
   useEffect(() => {
     void db
       .chatHistory()
-      .then(setMessages)
+      .then((stored) => {
+        const known = new Set(stored.map((m) => m.id));
+        const others = [...unsaved.current.values()].filter((m) => !known.has(m.id));
+        setMessages([...stored, ...others].sort((a, b) => a.time - b.time));
+      })
       .finally(() => setLoaded(true));
   }, [revision]);
 
@@ -87,6 +119,18 @@ export function Coach({ ask }: { ask?: string | undefined }) {
     el.style.height = `${Math.min(el.scrollHeight, COMPOSER_MAX)}px`;
   }, [input]);
 
+  /** Stores a message, and those refused before it; says so while some are only on this page. */
+  async function keep(message: ChatMessage) {
+    unsaved.current.set(message.id, message);
+    for (const m of [...unsaved.current.values()]) {
+      await db.putChat(m).then(
+        () => unsaved.current.delete(m.id),
+        () => {},
+      );
+    }
+    setNotKept(unsaved.current.size > 0);
+  }
+
   /** Answers the last question of `history`. */
   async function answer(history: ChatMessage[]) {
     if (!settings) return;
@@ -110,8 +154,7 @@ export function Coach({ ask }: { ask?: string | undefined }) {
         ...(a.end ? { end: a.end } : {}),
         ...(a.sources ? { sources: a.sources } : {}),
       };
-      // Best effort: the answer shows even when the storage refuses to keep it.
-      await db.putChat(reply).catch(() => {});
+      await keep(reply);
       setMessages((m) => [...m, reply]);
     } catch (err) {
       if (!(err instanceof DOMException && err.name === "AbortError")) {
@@ -141,14 +184,14 @@ export function Coach({ ask }: { ask?: string | undefined }) {
     setMessages(history);
     setInput("");
     setConfirmClear(false);
-    await db.putChat(question).catch(() => {});
+    await keep(question);
     await answer(history);
   }
 
   // A question handed over by another view (the week's "Ask the coach").
   useEffect(() => {
-    if (ask && settings && loaded && !asked.current) {
-      asked.current = true;
+    if (ask && settings && loaded && !handed.current) {
+      handed.current = true;
       history.replaceState(null, "", "#/coach");
       if (isOwnQuestion(ask)) void send(ask);
       else setInput(ask);
@@ -207,6 +250,12 @@ export function Coach({ ask }: { ask?: string | undefined }) {
           </div>
         </Notice>
       ) : null}
+      {notKept ? (
+        <Notice tone="error">
+          The last messages are not saved: this site's storage in your browser is full or blocked.
+          They are gone once you leave this page.
+        </Notice>
+      ) : null}
     </>
   );
 
@@ -230,6 +279,8 @@ export function Coach({ ask }: { ask?: string | undefined }) {
               onClick={() =>
                 void db.clearChat().then(
                   () => {
+                    unsaved.current.clear();
+                    setNotKept(false);
                     setMessages([]);
                     setTurn(null);
                     setError(null);

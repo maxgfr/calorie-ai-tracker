@@ -5,7 +5,13 @@ import { useEffect, useState } from "react";
 import { llm } from "../ai/settings";
 import { voiceLabel, voiceRoute } from "../ai/voice";
 import { dayKey } from "../data/dates";
-import { exportSnapshot, NOT_STORED, STORED_FOR_PAGE } from "../data/db";
+import {
+  exportSnapshot,
+  NOT_DELETED,
+  NOT_STORED,
+  type Restored,
+  STORED_FOR_PAGE,
+} from "../data/db";
 import { SYNC_FILE, SyncError, validRepo } from "../data/sync";
 import { Button, Notice, PageTitle } from "./kit";
 import { useApp } from "./state";
@@ -19,12 +25,28 @@ const TEST_REASONS: Record<string, string> = {
   insecure: "Plain http is only allowed to this machine (localhost).",
 };
 
+const count = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
+
+/** What a file brought back, and what the user should look at. */
+function restoredText({ meals, messages, leftOut, changed }: Restored): string {
+  const said = [`${count(meals, "meal")} restored.`];
+  if (messages) said.push(`${count(messages, "message")} of the coach conversation restored.`);
+  if (leftOut) said.push(`${count(leftOut, "damaged meal")} left out: no day or no foods to read.`);
+  if (changed.length) {
+    const more = changed.length > 5 ? ` and ${changed.length - 5} more` : "";
+    said.push(
+      `Check ${changed.slice(0, 5).join(", ")}${more}: a day or a number in the file could not be used as it was.`,
+    );
+  }
+  return said.join(" ");
+}
+
 export function Settings() {
   const state = useLlmSettings(llm);
   const { settings, entries, resetAll, restore } = useApp();
   const [saved, setSaved] = useState<string | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
-  const [copy, setCopy] = useState<{ text: string; failed?: boolean } | null>(null);
+  const [copy, setCopy] = useState<{ text: string; tone?: "warn" | "error" } | null>(null);
   const d = state.draft;
 
   useEffect(() => {
@@ -57,7 +79,7 @@ export function Settings() {
       setTimeout(() => URL.revokeObjectURL(url), 60_000);
       setCopy(null);
     } catch {
-      setCopy({ text: "Your data could not be read.", failed: true });
+      setCopy({ text: "Your data could not be read.", tone: "error" });
     }
   }
 
@@ -65,11 +87,12 @@ export function Settings() {
     const file = input.files?.[0];
     if (!file) return;
     try {
-      const count = await restore(await file.text());
-      setCopy({ text: `${count} ${count === 1 ? "meal" : "meals"} restored.` });
+      const restored = await restore(await file.text());
+      const odd = restored.leftOut > 0 || restored.changed.length > 0;
+      setCopy({ text: restoredText(restored), ...(odd ? { tone: "warn" as const } : {}) });
     } catch (err) {
       const text = err instanceof SyncError ? err.message : NOT_STORED;
-      setCopy({ text, failed: true });
+      setCopy({ text, tone: "error" });
     } finally {
       input.value = "";
     }
@@ -306,7 +329,9 @@ export function Settings() {
         ) : null}
         {settings ? (
           <p className="text-xs text-stone-500 dark:text-stone-400">
-            Photos and voice go to your model. Voice: {voiceLabel(voiceRoute(settings))}
+            Meal descriptions, photos and voice go to your model. The coach and the goals it
+            suggests also send it your profile with its notes and your goals; the coach, your meals
+            of the week and the conversation. Voice: {voiceLabel(voiceRoute(settings))}
           </p>
         ) : null}
       </section>
@@ -319,7 +344,8 @@ export function Settings() {
           {entries.length} {entries.length === 1 ? "meal" : "meals"}, your profile, goals and the
           coach conversation are stored in this browser (IndexedDB), and in your GitHub repository
           when sync is on. Photos are sent to your model to be estimated, then kept as small
-          thumbnails. Deleting here leaves the GitHub copy as it is.
+          thumbnails. Deleting all of it also forgets the AI model, its API key and the GitHub
+          token, and leaves the GitHub copy as it is.
         </p>
         <div className="flex flex-wrap gap-2">
           <Button variant="secondary" onClick={() => void downloadCopy()}>
@@ -335,13 +361,18 @@ export function Settings() {
             />
           </label>
         </div>
-        {copy ? <Notice tone={copy.failed ? "error" : "info"}>{copy.text}</Notice> : null}
+        {copy ? <Notice tone={copy.tone ?? "info"}>{copy.text}</Notice> : null}
         <div className="flex flex-wrap gap-2">
           {confirmReset ? (
             <>
               <Button
                 variant="danger"
-                onClick={() => void resetAll().then(() => setConfirmReset(false))}
+                onClick={() => {
+                  setCopy(null);
+                  void resetAll()
+                    .catch(() => setCopy({ text: NOT_DELETED, tone: "error" }))
+                    .finally(() => setConfirmReset(false));
+                }}
               >
                 Yes, delete everything
               </Button>

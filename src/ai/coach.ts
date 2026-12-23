@@ -38,9 +38,30 @@ export interface CoachContext {
   /** The week's meals. */
   entries: Entry[];
   streak: number;
+  /** An earlier week, when the question is about it. */
+  about?: { week: WeekSummary; entries: Entry[] };
 }
 
 const r = Math.round;
+
+function weekLines(week: WeekSummary, entries: Entry[], name: string): string[] {
+  const days = week.days.map((d) =>
+    d.meals === 0
+      ? `- ${d.date} (${formatDay(d.date, "short")}): nothing logged`
+      : `- ${d.date} (${formatDay(d.date, "short")}): ${r(d.kcal)} kcal, P ${r(d.protein)} g, C ${r(d.carbs)} g, F ${r(d.fat)} g, ${d.meals} meals${d.onTarget ? ", on target" : ""}`,
+  );
+  const meals = entries.map((e) => {
+    const t = entryTotals(e);
+    return `- ${e.date} ${e.mealType}: ${e.title} — ${r(t.kcal)} kcal (${e.items.map((i) => i.name).join(", ")})`;
+  });
+  return [
+    `${name[0]?.toUpperCase()}${name.slice(1)}, day by day:`,
+    ...days,
+    `Week average over ${week.logged} logged days: ${r(week.average.kcal)} kcal, P ${r(week.average.protein)} g. Days on target: ${week.onTarget}.`,
+    `Meals ${name}:`,
+    ...(meals.length ? meals : ["- none yet"]),
+  ];
+}
 
 export function coachInstructions(
   c: CoachContext,
@@ -48,15 +69,6 @@ export function coachInstructions(
   webSearch = false,
 ): string {
   const p = c.profile;
-  const days = c.week.days.map((d) =>
-    d.meals === 0
-      ? `- ${d.date} (${formatDay(d.date, "short")}): nothing logged`
-      : `- ${d.date} (${formatDay(d.date, "short")}): ${r(d.kcal)} kcal, P ${r(d.protein)} g, C ${r(d.carbs)} g, F ${r(d.fat)} g, ${d.meals} meals${d.onTarget ? ", on target" : ""}`,
-  );
-  const meals = c.entries.map((e) => {
-    const t = entryTotals(e);
-    return `- ${e.date} ${e.mealType}: ${e.title} — ${r(t.kcal)} kcal (${e.items.map((i) => i.name).join(", ")})`;
-  });
   return [
     "You are a warm, practical nutrition coach inside a calorie tracker. Be concise: short paragraphs or bullet points.",
     "Ground every answer in the data below; cite numbers. Suggest concrete foods and swaps. Never shame.",
@@ -73,11 +85,14 @@ export function coachInstructions(
     `Profile: ${p.sex}, ${p.age} y, ${p.heightCm} cm, ${p.weightKg} kg, activity ${ACTIVITIES[p.activity].label}, objective ${OBJECTIVES[p.objective]}.${p.notes.trim() ? ` Notes: ${p.notes.trim()}` : ""}`,
     `Daily goals: ${c.goals.kcal} kcal, protein ${c.goals.protein} g, carbs ${c.goals.carbs} g, fat ${c.goals.fat} g.`,
     `Logging streak: ${c.streak} days.`,
-    "This week, day by day:",
-    ...days,
-    `Week average over ${c.week.logged} logged days: ${r(c.week.average.kcal)} kcal, P ${r(c.week.average.protein)} g. Days on target: ${c.week.onTarget}.`,
-    "Meals this week:",
-    ...(meals.length ? meals : ["- none yet"]),
+    ...weekLines(c.week, c.entries, "this week"),
+    ...(c.about
+      ? [
+          "",
+          "The user asks about an earlier week, not the current one:",
+          ...weekLines(c.about.week, c.about.entries, "that week"),
+        ]
+      : []),
   ].join("\n");
 }
 

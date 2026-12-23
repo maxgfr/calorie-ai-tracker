@@ -240,6 +240,11 @@ export function Log({ date }: { date?: string | undefined }) {
             />
           </div>
         ) : null}
+        {error ? (
+          <div className="mt-4">
+            <Notice tone="error">{error}</Notice>
+          </div>
+        ) : null}
       </>
     );
   }

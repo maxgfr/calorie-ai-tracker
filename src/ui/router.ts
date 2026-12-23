@@ -1,6 +1,6 @@
 /** Hash routes, so the app works from any folder of GitHub Pages. */
 import { useEffect, useState } from "react";
-import { dayKey, parseDay } from "../data/dates";
+import { realDay } from "../data/dates";
 
 export type Route =
   | { name: "day"; date?: string }
@@ -8,13 +8,13 @@ export type Route =
   | { name: "edit"; id: string }
   | { name: "week"; date?: string }
   | { name: "goals" }
-  | { name: "coach"; ask?: string }
+  | { name: "coach"; ask?: string; week?: string }
   | { name: "settings" };
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 /** A day of the calendar: a meal logged on 31 February would never show. */
-const isDay = (key: string) => DATE.test(key) && dayKey(parseDay(key)) === key;
+const isDay = (key: string) => DATE.test(key) && realDay(key) === key;
 
 export function parseRoute(hash: string): Route {
   const [path = "", query = ""] = hash.replace(/^#\/?/, "").split("?");
@@ -30,8 +30,11 @@ export function parseRoute(hash: string): Route {
     case "goals":
       return { name: "goals" };
     case "coach": {
-      const ask = new URLSearchParams(query).get("ask");
-      return ask ? { name: "coach", ask } : { name: "coach" };
+      const params = new URLSearchParams(query);
+      const ask = params.get("ask");
+      const week = params.get("week");
+      if (!ask) return { name: "coach" };
+      return week && isDay(week) ? { name: "coach", ask, week } : { name: "coach", ask };
     }
     case "settings":
       return { name: "settings" };
@@ -51,7 +54,8 @@ export function href(route: Route): string {
     case "week":
       return route.date ? `#/week/${route.date}` : "#/week";
     case "coach":
-      return route.ask ? `#/coach?ask=${encodeURIComponent(route.ask)}` : "#/coach";
+      if (!route.ask) return "#/coach";
+      return `#/coach?ask=${encodeURIComponent(route.ask)}${route.week ? `&week=${route.week}` : ""}`;
     default:
       return `#/${route.name}`;
   }
@@ -68,10 +72,10 @@ export function go(route: Route, { replace = false } = {}): void {
 
 let ownQuestion: string | null = null;
 
-/** Opens the coach and asks it this right away. */
-export function askCoach(ask: string): void {
+/** Opens the coach and asks it this right away, about the week of that day when it is not the current one. */
+export function askCoach(ask: string, week?: string): void {
   ownQuestion = ask;
-  go({ name: "coach", ask });
+  go({ name: "coach", ask, ...(week ? { week } : {}) });
 }
 
 /**

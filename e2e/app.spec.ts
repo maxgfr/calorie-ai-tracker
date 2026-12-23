@@ -645,9 +645,9 @@ function storedMeals(page: Page) {
 }
 
 /** Puts a meal in IndexedDB as another tab would, with a photo when asked. */
-function putMeal(page: Page, id: string, title: string, photo = false) {
+function putMeal(page: Page, id: string, title: string, photo = false, date = "") {
   return page.evaluate(
-    ([mealId, mealTitle, withPhoto]) =>
+    ([mealId, mealTitle, withPhoto, day]) =>
       new Promise<void>((resolve, reject) => {
         const req = indexedDB.open("calorie-ai-tracker");
         req.onerror = () => reject(req.error);
@@ -657,7 +657,7 @@ function putMeal(page: Page, id: string, title: string, photo = false) {
           const tx = req.result.transaction("entries", "readwrite");
           tx.objectStore("entries").put({
             id: mealId,
-            date: `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`,
+            date: day || `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`,
             time: now.getTime(),
             updated: now.getTime(),
             mealType: "lunch",
@@ -673,7 +673,7 @@ function putMeal(page: Page, id: string, title: string, photo = false) {
           tx.onerror = () => reject(tx.error);
         };
       }),
-    [id, title, photo] as const,
+    [id, title, photo, date] as const,
   );
 }
 
@@ -900,6 +900,10 @@ test("a full storage says a meal was not deleted", async ({ page }) => {
   await page.getByRole("button", { name: "Delete Canteen lunch" }).click();
   await expect(page.getByRole("alert")).toContainText("Not deleted");
   await expect(page.getByRole("link", { name: /Canteen lunch/ })).toBeVisible();
+  // Still there for real, not only on this page.
+  expect(await storedMeals(page)).toMatchObject([{ title: "Canteen lunch" }]);
+  await page.reload();
+  await expect(page.getByRole("link", { name: /Canteen lunch/ })).toBeVisible();
 });
 
 test("a meal is saved after the browser closed the database", async ({ page }) => {
@@ -959,4 +963,332 @@ test("the next day is not reachable from today, with the keyboard either", async
   await page.getByLabel("Previous day").focus();
   await page.keyboard.press("Tab");
   await expect(page.getByLabel("Next day")).not.toBeFocused();
+});
+
+/** The copy of the data that Settings offers, as a file on disk. */
+async function downloadCopy(page: Page): Promise<string> {
+  await page.goto("./#/settings");
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Download a copy" }).click();
+  return (await download).path();
+}
+
+/** Asks the coach, and waits for the answer to be shown. */
+async function askTheCoach(page: Page, question: string, answers: number) {
+  const message = page.getByLabel("Message");
+  await message.fill(question);
+  await message.press("Enter");
+  await expect(page.locator(".markdown")).toHaveCount(answers);
+  await expect(page.getByText(question, { exact: true })).toBeVisible();
+}
+
+const daysAgo = (n: number) => {
+  const d = new Date();
+  d.setDate(d.getDate() - n);
+  const pad = (v: number) => String(v).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+};
+
+test("deleting everything forgets the remembered API key, in the other tabs too", async ({
+  page,
+  context,
+}) => {
+  await offline(page, []);
+  await page.goto("./#/settings");
+  await page.getByRole("tab", { name: "Local / custom" }).click();
+  await page.getByLabel("Endpoint (OpenAI-compatible)").fill(ENDPOINT);
+  await page.getByLabel("Model", { exact: true }).fill("mock-model");
+  await page.getByLabel(/^API key/).fill("local-secret-123456");
+  await page.getByLabel(/Remember the key/).check();
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByText("Saved.")).toBeVisible();
+  expect(await dump(page, "calorie-ai-secrets")).not.toBe("");
+  const other = await context.newPage();
+  await offline(other, []);
+  await other.goto("./#/coach");
+  await expect(other.getByLabel("Message")).toBeVisible();
+
+  await page.getByRole("button", { name: "Delete all my data" }).click();
+  await page.getByRole("button", { name: "Yes, delete everything" }).click();
+  await expect(page.getByLabel(/^API key/)).toHaveValue("");
+  await expect(other.getByText("The coach needs a model.")).toBeVisible();
+  for (const tab of [page, other]) {
+    await tab.reload();
+    await tab.goto("./#/log");
+    await expect(tab.getByText("Connect a model first.")).toBeVisible();
+  }
+  expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain(ENDPOINT);
+  expect(await dump(page, "calorie-ai-secrets")).toBe("");
+});
+
+test("data that could not be deleted is said, and still shown", async ({ page }) => {
+  await offline(page, []);
+  await logByHand(page, "Canteen lunch", "640");
+  await page.goto("./#/settings");
+  await page.evaluate(() => {
+    IDBObjectStore.prototype.clear = () => {
+      throw new DOMException("Blocked.", "UnknownError");
+    };
+  });
+  await page.getByRole("button", { name: "Delete all my data" }).click();
+  await page.getByRole("button", { name: "Yes, delete everything" }).click();
+  await expect(page.getByRole("alert")).toContainText("Not deleted");
+  await expect(page.getByText(/^1 meal,/)).toBeVisible();
+});
+
+for (const told of [true, false]) {
+  test(`a sync turned off in one tab stops in the others${told ? "" : ", even one that was not told"}`, async ({
+    page,
+    context,
+  }) => {
+    const github = mockGitHub();
+    await offline(page, []);
+    await github(page);
+    await connectGitHub(page);
+    await expect(page.getByText(/Last synced/)).toBeVisible();
+    const other = await context.newPage();
+    await offline(other, []);
+    await github(other);
+    if (!told) {
+      await other.addInitScript(() => Reflect.deleteProperty(globalThis, "BroadcastChannel"));
+    }
+    await other.goto("./#/settings");
+    await expect(other.getByText(/Last synced/)).toBeVisible();
+
+    await page.getByRole("button", { name: "Disconnect" }).click();
+    await expect(page.getByRole("button", { name: "Connect and sync" })).toBeVisible();
+    await logByHand(page, "Private dinner", "640");
+    const sent: string[] = [];
+    other.on("request", (r) => {
+      if (r.url().startsWith("https://api.github.com/")) sent.push(r.method());
+    });
+    await other.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await other.waitForTimeout(1500);
+    expect(sent).toEqual([]);
+    await expect(other.getByRole("button", { name: "Connect and sync" })).toBeVisible();
+    await page.reload();
+    await page.goto("./#/settings");
+    await expect(page.getByRole("button", { name: "Connect and sync" })).toBeVisible();
+  });
+}
+
+test("restoring a copy keeps an edit made after a deletion was undone", async ({ page }) => {
+  await offline(page, []);
+  await logByHand(page, "Canteen lunch", "640");
+  const file = await downloadCopy(page);
+  await page.goto("./");
+  await page.getByRole("button", { name: "Delete Canteen lunch" }).click();
+  await page.getByRole("button", { name: "Undo" }).click();
+  await page.getByRole("link", { name: /Canteen lunch/ }).click();
+  await page.getByLabel("Meal", { exact: true }).fill("Half a lunch");
+  await page.getByRole("button", { name: "Save changes" }).click();
+  await expect(page.getByRole("link", { name: /Half a lunch/ })).toBeVisible();
+  await page.goto("./#/settings");
+  await page.getByLabel("Restore from a file").setInputFiles(file);
+  await expect(page.getByText("0 meals restored.")).toBeVisible();
+  expect(await storedMeals(page)).toMatchObject([{ title: "Half a lunch" }]);
+});
+
+test("a meal edited in two tabs keeps both edits, and says when they are of the same field", async ({
+  page,
+  context,
+}) => {
+  await offline(page, []);
+  await logByHand(page, "Canteen lunch", "640");
+  const other = await context.newPage();
+  await offline(other, []);
+  await other.goto("./");
+  const edit = async (tab: Page, link: RegExp) => {
+    await tab.getByRole("link", { name: link }).click();
+    await expect(tab.getByRole("heading", { level: 1, name: "Edit meal" })).toBeVisible();
+  };
+  await edit(page, /Canteen lunch/);
+  await edit(other, /Canteen lunch/);
+  await other.getByLabel("Meal", { exact: true }).fill("Office lunch");
+  await page.getByLabel("kcal").first().fill("700");
+  await page.getByRole("button", { name: "Save changes" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Today" })).toBeVisible();
+  await other.getByRole("button", { name: "Save changes" }).click();
+  await expect(other.getByRole("heading", { level: 1, name: "Today" })).toBeVisible();
+  expect(await storedMeals(page)).toMatchObject([
+    { title: "Office lunch", items: [{ kcal: 700 }] },
+  ]);
+
+  await expect(page.getByRole("link", { name: /Office lunch/ })).toBeVisible();
+  await edit(page, /Office lunch/);
+  await edit(other, /Office lunch/);
+  await other.getByLabel("Meal", { exact: true }).fill("Lunch with Ana");
+  await page.getByLabel("Meal", { exact: true }).fill("Team lunch");
+  await page.getByRole("button", { name: "Save changes" }).click();
+  await expect(other.getByText(/also changed elsewhere/)).toContainText("the name");
+  await expect(other.getByLabel("Meal", { exact: true })).toHaveValue("Lunch with Ana");
+  await other.getByRole("button", { name: "Save changes" }).click();
+  await expect(other.getByRole("link", { name: /Lunch with Ana/ })).toBeVisible();
+  expect(await storedMeals(page)).toMatchObject([{ title: "Lunch with Ana" }]);
+});
+
+test("a partly damaged file gives its good meals, and says what was left out or changed", async ({
+  page,
+}) => {
+  await offline(page, []);
+  await page.goto("./#/settings");
+  const meal = (id: string, title: string, over: object) => ({
+    id,
+    title,
+    date: "2026-03-01",
+    time: Date.parse("2026-03-01T12:00:00Z"),
+    mealType: "lunch",
+    items: [{ name: title, quantity: "1", kcal: 200, protein: 4, carbs: 44, fat: 1 }],
+    source: "manual",
+    ...over,
+  });
+  const file = {
+    app: "calorie-ai-tracker",
+    version: 1,
+    entries: [
+      meal("a", "Rice", { items: [{ name: "Rice", quantity: "1", kcal: "640" }] }),
+      meal("b", "Soup", { date: "2026-02-31" }),
+      meal("c", "Lost", { items: null }),
+    ],
+  };
+  await page.getByLabel("Restore from a file").setInputFiles({
+    name: "copy.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(file)),
+  });
+  const said = page.getByText(/^2 meals restored\./);
+  await expect(said).toContainText("1 damaged meal left out");
+  await expect(said).toContainText("Soup (2026-03-03)");
+  await expect(said).not.toContainText("Rice");
+  await page.goto("./#/day/2026-03-03");
+  await expect(page.getByRole("link", { name: /Soup/ })).toBeVisible();
+  await page.goto("./#/day/2026-03-01");
+  await expect(page.getByRole("link", { name: /Rice/ })).toBeVisible();
+  await expect(page.getByText("640", { exact: true }).first()).toBeVisible();
+});
+
+test("a meal logged by an older version on a day that does not exist can be found", async ({
+  page,
+}) => {
+  await offline(page, []);
+  await page.goto("./");
+  await expect(page.getByText("Nothing logged yet today.")).toBeVisible();
+  await putMeal(page, "lost", "Lost soup", false, "2026-02-31");
+  await page.reload();
+  await page.goto("./#/day/2026-03-03");
+  await expect(page.getByRole("link", { name: /Lost soup/ })).toBeVisible();
+});
+
+test("a conversation cleared since the copy was made comes back with it", async ({ page }) => {
+  await offline(page, []);
+  await streamingCoach(page, "Lentils and eggs.");
+  await connectModel(page);
+  await page.goto("./#/coach");
+  await askTheCoach(page, "Dinner idea?", 1);
+  const file = await downloadCopy(page);
+  await page.goto("./#/coach");
+  await page.getByRole("button", { name: "Clear" }).click();
+  await page.getByRole("button", { name: "Clear", exact: true }).click();
+  await askTheCoach(page, "And for lunch?", 1);
+
+  await page.goto("./#/settings");
+  await page.getByLabel("Restore from a file").setInputFiles(file);
+  await expect(page.getByText(/2 messages of the coach conversation restored/)).toBeVisible();
+  await page.reload();
+  await page.goto("./#/coach");
+  await expect(page.locator(".markdown")).toHaveCount(2);
+  const log = (await page.getByRole("log").textContent()) ?? "";
+  expect(log.indexOf("Dinner idea?")).toBeGreaterThanOrEqual(0);
+  expect(log.indexOf("And for lunch?")).toBeGreaterThan(log.indexOf("Dinner idea?"));
+});
+
+test("a meal entered by hand without a model says when it is not saved, and stays typed", async ({
+  page,
+}) => {
+  await offline(page, []);
+  await page.goto("./#/log");
+  await page.getByRole("button", { name: /enter it by hand/i }).click();
+  await page.getByLabel("Meal", { exact: true }).fill("Canteen lunch");
+  await page.getByLabel("Food").first().fill("Pasta");
+  await page.getByLabel("kcal").first().fill("640");
+  await page.evaluate(() => {
+    IDBObjectStore.prototype.put = () => {
+      throw new DOMException("The quota has been exceeded.", "QuotaExceededError");
+    };
+  });
+  await page.getByRole("button", { name: "Save meal" }).click();
+  await expect(page.getByRole("alert")).toContainText("Not saved");
+  await expect(page.getByLabel("Meal", { exact: true })).toHaveValue("Canteen lunch");
+  await expect(page.getByRole("button", { name: "Save meal" })).toBeEnabled();
+});
+
+test("coach messages that are not saved are said, stay on the page, and are saved once there is room", async ({
+  page,
+  context,
+}) => {
+  await offline(page, []);
+  await page.addInitScript(() => {
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (this: IDBObjectStore, ...args) {
+      if (this.name === "chat" && (globalThis as { full?: boolean }).full) {
+        throw new DOMException("The quota has been exceeded.", "QuotaExceededError");
+      }
+      return put.apply(this, args);
+    };
+  });
+  await streamingCoach(page, "Lentils and eggs.");
+  await connectModel(page);
+  await page.goto("./#/coach");
+  const full = (value: boolean) =>
+    page.evaluate((v) => {
+      (globalThis as { full?: boolean }).full = v;
+    }, value);
+  await full(true);
+  await askTheCoach(page, "Dinner idea?", 1);
+  await expect(page.getByRole("alert")).toContainText("not saved");
+
+  // A change in another tab reads the conversation again.
+  const other = await context.newPage();
+  await offline(other, []);
+  await logByHand(other, "Canteen lunch", "640");
+  await page.waitForTimeout(500);
+  await expect(page.getByText("Dinner idea?", { exact: true })).toBeVisible();
+
+  await full(false);
+  await askTheCoach(page, "And for lunch?", 2);
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await page.reload();
+  await expect(page.locator(".markdown")).toHaveCount(2);
+  await expect(page.getByText("Dinner idea?", { exact: true })).toBeVisible();
+});
+
+test("asked from an earlier week, the coach gets that week's meals", async ({ page }) => {
+  await offline(page, []);
+  await streamingCoach(page, "A steady week.");
+  await connectModel(page);
+  await putMeal(page, "old", "Stew of last week", false, daysAgo(7));
+  await page.reload();
+  const sent: string[] = [];
+  page.on("request", (r) => {
+    if (r.method() === "POST" && r.url().endsWith("/chat/completions")) {
+      sent.push(r.postData() ?? "");
+    }
+  });
+  await page.goto("./#/week");
+  await page.getByRole("link", { name: "Previous week" }).click();
+  await expect(page.getByText("1/7")).toBeVisible();
+  await page.getByRole("button", { name: "Ask the coach about this week" }).click();
+  await expect(page.getByText("A steady week.")).toBeVisible();
+  expect(sent).toHaveLength(1);
+  expect(sent[0]).toContain("Stew of last week");
+});
+
+test("Settings say that the coach sends the profile, the meals and the conversation", async ({
+  page,
+}) => {
+  await offline(page, []);
+  await connectModel(page);
+  const said = page.getByText(/go to your model\./);
+  await expect(said).toContainText("your profile with its notes and your goals");
+  await expect(said).toContainText("your meals of the week and the conversation");
 });

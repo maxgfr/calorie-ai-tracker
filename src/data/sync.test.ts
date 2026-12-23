@@ -1,10 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import { DEFAULT_GOALS, DEFAULT_PROFILE } from "./model";
 import {
+  type Damage,
   emptySnapshot,
   fromBase64,
   merge,
   parseSnapshot,
+  restorable,
   type Snapshot,
   type SyncedEntry,
   syncRepo,
@@ -86,6 +88,29 @@ describe("merge", () => {
     expect(merged.settings?.goals.kcal).toBe(1800);
     expect(merged.chat.map((m) => m.id)).toEqual(["b"]);
     expect(merge(snap({}), a).settings).toEqual(older);
+  });
+});
+
+describe("restorable", () => {
+  test("a meal deleted since comes back, one still here keeps its latest edit", () => {
+    const copy = snap({ entries: [entry("1", 1), entry("2", 2, 10, "old")] });
+    const here = snap({ entries: [entry("2", 2, 40, "new")], deleted: { "1": 20, "2": 30 } });
+    const merged = merge(here, restorable(copy, here, 50));
+    expect(merged.entries.map((e) => [e.id, e.title])).toEqual([
+      ["1", "meal"],
+      ["2", "new"],
+    ]);
+  });
+
+  test("a conversation cleared since comes back before what was said after, on every device", () => {
+    const said = (id: string, time: number) => ({ id, role: "user" as const, text: id, time });
+    const copy = snap({ chat: [said("b", 20), said("a", 10)] });
+    const here = snap({ chat: [said("c", 101)], chatCleared: 100 });
+    const merged = merge(here, restorable(copy, here, 200));
+    expect(merged.chat.map((m) => m.id)).toEqual(["a", "b", "c"]);
+    // A device that knows of the clearing keeps them, whatever its version.
+    expect(merge(snap({ chatCleared: 100 }), merged).chat).toEqual(merged.chat);
+    expect(merge(merged, restorable(copy, merged, 300))).toEqual(merged);
   });
 });
 
@@ -177,6 +202,31 @@ describe("parseSnapshot", () => {
     expect(odd.settings).toEqual({ profile: DEFAULT_PROFILE, goals: DEFAULT_GOALS, updated: 3 });
     expect(odd.chat).toEqual([]);
     expect(odd.deleted).toEqual({});
+  });
+
+  test("a day that does not exist is the one it falls on, a number written as text is read", () => {
+    const items = [{ name: "Rice", quantity: "1", kcal: "640", protein: "4,5", carbs: 1, fat: 0 }];
+    const entries = [{ ...entry("1", 1), date: "2026-02-31", items }];
+    expect(parseSnapshot(file({ entries })).entries).toMatchObject([
+      { date: "2026-03-03", items: [{ kcal: 640, protein: 4.5 }] },
+    ]);
+  });
+
+  test("a file to restore gives its good meals, and what was wrong with the others", () => {
+    const damage: Damage = { leftOut: 0, changed: [] };
+    const entries = [
+      entry("1", 1),
+      null,
+      { ...entry("2", 2, 0, "Soup"), date: "2026-02-31" },
+      { ...entry("3", 3, 0, "Rice"), items: [{ name: "Rice", kcal: "a lot" }] },
+      { ...entry("4", 4, 0, "Eggs"), items: [{ name: "Eggs", kcal: "90" }] },
+    ];
+    const copy = parseSnapshot(file({ entries }), "This file", damage);
+    expect(copy.entries.map((e) => e.id)).toEqual(["1", "2", "3", "4"]);
+    expect(damage).toEqual({ leftOut: 1, changed: ["Soup (2026-03-03)", "Rice (2026-10-26)"] });
+    expect(() =>
+      parseSnapshot(file({ entries: [null] }), "This file", { leftOut: 0, changed: [] }),
+    ).toThrow("This file is damaged");
   });
 
   test("keeps only web pages as the coach's sources", () => {

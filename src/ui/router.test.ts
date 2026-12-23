@@ -16,6 +16,12 @@ describe("router", () => {
     for (const r of routes) expect(parseRoute(href(r))).toEqual(r);
   });
 
+  test("a question about an earlier week keeps its week", () => {
+    const route: Route = { name: "coach", ask: "How did I do?", week: "2026-10-19" };
+    expect(parseRoute(href(route))).toEqual(route);
+    expect(parseRoute("#/coach?ask=Hi&week=2026-02-31")).toEqual({ name: "coach", ask: "Hi" });
+  });
+
   test("anything unknown is today", () => {
     expect(parseRoute("")).toEqual({ name: "day" });
     expect(parseRoute("#/nope/zzz")).toEqual({ name: "day" });

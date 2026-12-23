@@ -29,7 +29,7 @@ const ROW =
   "grid grid-cols-[repeat(4,minmax(0,1fr))_2.25rem] gap-1 sm:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_5rem_4rem_4rem_4rem_2.25rem]";
 
 /** Keeps every row with something in it: numbers without a food name take the meal's. */
-function filledItems(draft: Draft): FoodItem[] {
+export function filledItems(draft: Draft): FoodItem[] {
   return draft.items
     .filter((i) => i.name.trim() || i.quantity.trim() || NUMBERS.some((k) => i[k] > 0))
     .map((i) => roundItem({ ...i, name: i.name.trim() || draft.title.trim() }));

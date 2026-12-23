@@ -100,9 +100,10 @@ interface AppState {
   removed: Removed | null;
   undoRemove(): Promise<void>;
   dismissRemoved(): void;
-  /** Adds back what a downloaded copy holds; resolves with the number of meals restored. */
-  restore(text: string): Promise<number>;
+  /** Adds back what a downloaded copy holds; resolves with what came back. */
+  restore(text: string): Promise<db.Restored>;
   saveProfile(profile: Profile, goals: Goals): Promise<void>;
+  /** Deletes everything this browser keeps for the app, the API key and the GitHub token included. */
   resetAll(): Promise<void>;
   /** Syncs once with this repository and keeps it if that works. */
   connectSync(config: SyncConfig): Promise<boolean>;
@@ -123,6 +124,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [sync, setSync] = useState<SyncStatus>(NO_SYNC);
   const [revision, setRevision] = useState(0);
   const syncConfig = useRef<SyncConfig | null>(null);
+  /** Whether `syncConfig` is the one stored in this browser, which every tab follows. */
+  const syncStored = useRef(false);
   const running = useRef<Promise<boolean> | null>(null);
   const again = useRef(false);
   const requests = useRef<AbortController | null>(null);
@@ -136,9 +139,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setUnreadable(false);
   }, []);
 
+  /** The sync as this browser has it stored, or none. */
+  const follow = useCallback((saved: db.SyncState | null) => {
+    syncConfig.current = saved?.config ?? null;
+    syncStored.current = saved !== null;
+    setSync(saved ? { ...NO_SYNC, target: saved.config, lastSync: saved.lastSync } : NO_SYNC);
+  }, []);
+
   const syncNow = useCallback((): Promise<boolean> => {
-    const config = syncConfig.current;
-    if (!config) return Promise.resolve(false);
+    const current = syncConfig.current;
+    if (!current) return Promise.resolve(false);
     if (running.current) {
       // A change during a sync: one more round once it is done.
       again.current = true;
@@ -152,8 +162,18 @@ export function AppProvider({ children }: { children: ReactNode }) {
       return fetch(url, { ...init, signal: controller.signal }).finally(() => clearTimeout(timer));
     };
     const run = async () => {
+      let config = current;
       setSync((s) => ({ ...s, syncing: true, error: null }));
       try {
+        if (syncStored.current && !(await db.syncsWith(config))) {
+          // Turned off or changed in another tab: nothing more goes where it went before.
+          const saved = await db.loadSync();
+          if (syncConfig.current !== config) return false;
+          follow(saved);
+          if (!saved) return false;
+          config = saved.config;
+          setSync((s) => ({ ...s, syncing: true }));
+        }
         do {
           again.current = false;
           const merged = await syncRepo(config, await db.exportSnapshot(), request);
@@ -162,7 +182,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
           if (syncConfig.current !== config) return false;
         } while (again.current);
         const now = Date.now();
-        const kept = await db.saveSync(config, now);
+        let kept = true;
+        if (!syncStored.current) {
+          kept = await db.saveSync(config, now);
+          syncStored.current = kept;
+        } else if (!(await db.noteSync(config, now))) {
+          const saved = await db.loadSync();
+          if (syncConfig.current === config) follow(saved);
+          return false;
+        }
         await reload();
         setRevision((r) => r + 1);
         setSync({
@@ -182,7 +210,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     };
     running.current = run();
     return running.current;
-  }, [reload]);
+  }, [reload, follow]);
 
   /** Turns the sync off and waits for the one under way, which could still write. */
   const stopSync = useCallback(async () => {
@@ -199,13 +227,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
     Promise.all([data, db.loadSync(), loadLlmSettings()])
       .then(([, saved]) => {
         if (!saved) return;
-        syncConfig.current = saved.config;
-        setSync({ ...NO_SYNC, target: saved.config, lastSync: saved.lastSync });
+        follow(saved);
         void syncNow();
       })
       .catch((err) => console.error("calorie-ai-tracker: could not load data", err))
       .finally(() => setReady(true));
-  }, [reload, syncNow]);
+  }, [reload, syncNow, follow]);
 
   // Sync shortly after each change, and when the app comes back to the foreground.
   useEffect(() => {
@@ -230,14 +257,19 @@ export function AppProvider({ children }: { children: ReactNode }) {
   useEffect(
     () =>
       db.onOtherTab((message) => {
-        // Everything was deleted there: a sync from here would bring it all back.
-        const settled = message === "cleared" ? stopSync().then(() => setSync(NO_SYNC)) : null;
-        void Promise.resolve(settled)
+        const settle = async () => {
+          if (message === "changed") return;
+          // Turned off there, or everything was deleted: a sync from here would undo it.
+          await stopSync();
+          if (message === "cleared") await llm.clear();
+          follow(message === "cleared" ? null : await db.loadSync());
+        };
+        void settle()
           .then(reload)
           .then(() => setRevision((r) => r + 1))
           .catch(() => {});
       }),
-    [reload, stopSync],
+    [reload, stopSync, follow],
   );
 
   // The offer to bring a meal back does not stay on the screen.
@@ -250,11 +282,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const connectSync = useCallback(
     async (config: SyncConfig) => {
       const previous = syncConfig.current;
+      const previousStored = syncStored.current;
       syncConfig.current = config;
+      syncStored.current = false;
       setSync({ ...NO_SYNC, target: config });
       const ok = await syncNow();
       if (!ok) {
         syncConfig.current = previous;
+        syncStored.current = previousStored;
         setSync((s) => ({ ...s, target: previous }));
       }
       return ok;
@@ -265,8 +300,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const disconnectSync = useCallback(async () => {
     await stopSync();
     await db.clearSync();
-    setSync(NO_SYNC);
-  }, [stopSync]);
+    follow(null);
+  }, [stopSync, follow]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: re-read when the store saves
   const settings = useMemo(() => savedSettings(), [llmState.saved]);
@@ -310,10 +345,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const restore = useCallback(
     async (text: string) => {
-      const count = await db.restoreCopy(text);
+      const restored = await db.restoreCopy(text);
       await reload();
       setRevision((r) => r + 1);
-      return count;
+      return restored;
     },
     [reload],
   );
@@ -326,13 +361,21 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const resetAll = useCallback(async () => {
     await stopSync();
-    await db.clearAll();
+    try {
+      await db.clearAll();
+      // The model's settings and its key are in a store of their own.
+      await llm.clear();
+    } catch (err) {
+      follow(await db.loadSync().catch(() => null));
+      await reload().catch(() => {});
+      throw err;
+    }
     setRemoved(null);
-    setSync(NO_SYNC);
+    follow(null);
     setEntries([]);
     setProfile(DEFAULT_PROFILE);
     setGoals(DEFAULT_GOALS);
-  }, [stopSync]);
+  }, [stopSync, follow, reload]);
 
   const value = useMemo(
     () => ({

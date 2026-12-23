@@ -64,14 +64,18 @@ week, and the coach. Recorded on the live site with Claude Haiku 5.5, answers in
 
 - Meals, photos (as small thumbnails), profile, goals and the coach conversation live in
   IndexedDB, in your browser. Download a copy of them as a file and restore it, here or on
-  another device; one button deletes them all from this device.
+  another device; one button deletes them all from this device, with the API key and the
+  GitHub token.
 - The API key is encrypted at rest with PQBox under a device key in IndexedDB (llm-connect's
   `secureStorage`), and kept for the tab only unless you choose to remember it. The GitHub token
   is encrypted the same way (llm-connect's `sealedStore`).
-- The only things sent anywhere are your meal descriptions, photos, recordings and coach
-  questions, to the AI provider you chose, and, when you turn sync on, your data to your GitHub
-  repository. Nothing is analysed on the device. Web searches run on the provider's side, with its
-  own search tool, and are billed by it.
+- To the AI provider you chose go your meal descriptions, photos and recordings, to be estimated.
+  A question to the coach also sends your profile (sex, age, height, weight, activity, objective
+  and your free notes), your goals, the meals of the week and the last messages of the
+  conversation; the goals the AI proposes also send your profile, those notes and the week's
+  average. When you turn sync on, all your data goes to your GitHub repository. Nothing else is
+  sent anywhere. Nothing is analysed on the device. Web searches run on the provider's side, with
+  its own search tool, and are billed by it.
 - The page's Content-Security-Policy allows no inline script and no third-party script. It can
   connect only to `https:` APIs (your provider, the model catalog) and to local model servers.
 
