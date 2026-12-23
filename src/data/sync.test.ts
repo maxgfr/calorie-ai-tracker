@@ -4,6 +4,7 @@ import {
   emptySnapshot,
   fromBase64,
   merge,
+  parseSnapshot,
   type Snapshot,
   type SyncedEntry,
   syncRepo,
@@ -131,5 +132,65 @@ describe("syncRepo", () => {
         content: toBase64(new TextEncoder().encode('{"hello":1}')),
       });
     await expect(syncRepo(config, snap({}), other)).rejects.toThrow("not calorie-ai-tracker data");
+  });
+});
+
+describe("parseSnapshot", () => {
+  const file = (over: object) =>
+    JSON.stringify({ app: "calorie-ai-tracker", version: 1, entries: [], ...over });
+
+  test("refuses a damaged meal rather than break the page that shows it", () => {
+    for (const entries of [[null], [{}], [{ ...entry("1", 1), items: null }], [{ id: "1" }]]) {
+      expect(() => parseSnapshot(file({ entries }))).toThrow("damaged");
+    }
+  });
+
+  test("repairs what has an obvious value, and keeps a good file as it is", () => {
+    const good = snap({
+      entries: [entry("1", 1)],
+      settings: { profile: DEFAULT_PROFILE, goals: DEFAULT_GOALS, updated: 3 },
+      chat: [{ id: "a", role: "user", text: "Hi", time: 4 }],
+      deleted: { "2": 5 },
+    });
+    expect(parseSnapshot(JSON.stringify(good))).toEqual(good);
+
+    const odd = parseSnapshot(
+      file({
+        entries: [
+          {
+            ...entry("1", 1),
+            time: null,
+            mealType: "brunch",
+            items: [{ name: "Rice", kcal: "a lot", protein: 4 }],
+          },
+        ],
+        settings: { profile: { activity: "flying" }, goals: { kcal: null }, updated: 3 },
+        chat: [null, { id: "a", role: "system", text: 5 }],
+        deleted: null,
+      }),
+    );
+    expect(Number.isFinite(odd.entries[0]?.time)).toBe(true);
+    expect(odd.entries[0]).toMatchObject({
+      mealType: "snack",
+      items: [{ name: "Rice", quantity: "", kcal: 0, protein: 4, carbs: 0, fat: 0 }],
+    });
+    expect(odd.settings).toEqual({ profile: DEFAULT_PROFILE, goals: DEFAULT_GOALS, updated: 3 });
+    expect(odd.chat).toEqual([]);
+    expect(odd.deleted).toEqual({});
+  });
+
+  test("keeps only web pages as the coach's sources", () => {
+    const chat = [
+      {
+        id: "a",
+        role: "assistant",
+        text: "Hi",
+        time: 4,
+        sources: [{ url: "javascript:alert(1)" }, { url: "https://example.com/" }],
+      },
+    ];
+    expect(parseSnapshot(file({ chat })).chat[0]?.sources).toEqual([
+      { url: "https://example.com/" },
+    ]);
   });
 });

@@ -3,7 +3,7 @@ import { useState } from "react";
 import type { FoodItem, MealType } from "../data/model";
 import { MEAL_TYPES } from "../data/model";
 import { entryTotals, roundItem } from "../data/stats";
-import { Button, Icon, MacroLine } from "./kit";
+import { Button, DecimalInput, Icon, MacroLine } from "./kit";
 
 export interface Draft {
   title: string;
@@ -14,32 +14,25 @@ export interface Draft {
   confidence?: "low" | "medium" | "high" | undefined;
 }
 
-const EMPTY_ITEM: FoodItem = { name: "", quantity: "", kcal: 0, protein: 0, carbs: 0, fat: 0 };
+export const EMPTY_ITEM: FoodItem = {
+  name: "",
+  quantity: "",
+  kcal: 0,
+  protein: 0,
+  carbs: 0,
+  fat: 0,
+};
 const NUMBERS = ["kcal", "protein", "carbs", "fat"] as const;
 
-function NumberCell({
-  value,
-  label,
-  onChange,
-}: {
-  value: number;
-  label: string;
-  onChange: (n: number) => void;
-}) {
-  return (
-    <label className="block">
-      <span className="sr-only">{label}</span>
-      <input
-        className="input num px-2 text-right"
-        type="number"
-        inputMode="decimal"
-        min={0}
-        step="any"
-        value={Number.isFinite(value) ? value : 0}
-        onChange={(e) => onChange(Number(e.target.value) || 0)}
-      />
-    </label>
-  );
+/** Food, portion and numbers on one line; on a phone, three lines without scrolling sideways. */
+const ROW =
+  "grid grid-cols-[repeat(4,minmax(0,1fr))_2.25rem] gap-1 sm:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_5rem_4rem_4rem_4rem_2.25rem]";
+
+/** Keeps every row with something in it: numbers without a food name take the meal's. */
+function filledItems(draft: Draft): FoodItem[] {
+  return draft.items
+    .filter((i) => i.name.trim() || i.quantity.trim() || NUMBERS.some((k) => i[k] > 0))
+    .map((i) => roundItem({ ...i, name: i.name.trim() || draft.title.trim() }));
 }
 
 export function MealEditor({
@@ -73,6 +66,7 @@ export function MealEditor({
           <span className="label">Meal</span>
           <input
             className="input"
+            dir="auto"
             value={draft.title}
             onChange={(e) => onChange({ ...draft, title: e.target.value })}
           />
@@ -103,82 +97,82 @@ export function MealEditor({
         </label>
       </div>
 
-      <div className="overflow-x-auto">
-        <table className="w-full min-w-[36rem] text-sm">
-          <thead>
-            <tr className="text-left text-xs text-stone-500 dark:text-stone-400">
-              <th className="pb-1 font-medium">Food</th>
-              <th className="pb-1 font-medium">Portion</th>
-              <th className="w-20 pb-1 text-right font-medium">kcal</th>
-              <th className="w-16 pb-1 text-right font-medium text-protein">P g</th>
-              <th className="w-16 pb-1 text-right font-medium text-carbs">C g</th>
-              <th className="w-16 pb-1 text-right font-medium text-fat">F g</th>
-              <th className="w-8" />
-            </tr>
-          </thead>
-          <tbody>
-            {draft.items.map((item, i) => (
-              // biome-ignore lint/suspicious/noArrayIndexKey: rows have no identity of their own
-              <tr key={i}>
-                <td className="py-1 pr-1">
-                  <input
-                    className="input px-2"
-                    aria-label="Food"
-                    value={item.name}
-                    onChange={(e) => setItem(i, { ...item, name: e.target.value })}
-                  />
-                </td>
-                <td className="py-1 pr-1">
-                  <input
-                    className="input px-2"
-                    aria-label="Portion"
-                    value={item.quantity}
-                    onChange={(e) => setItem(i, { ...item, quantity: e.target.value })}
-                  />
-                </td>
-                {NUMBERS.map((k) => (
-                  <td key={k} className="py-1 pr-1">
-                    <NumberCell
-                      label={k}
-                      value={item[k]}
-                      onChange={(n) => setItem(i, { ...item, [k]: n })}
-                    />
-                  </td>
-                ))}
-                <td>
-                  <button
-                    type="button"
-                    className="rounded-lg p-1.5 text-stone-400 hover:text-rose-600"
-                    aria-label={`Remove ${item.name || "item"}`}
-                    onClick={() =>
-                      onChange({ ...draft, items: draft.items.filter((_, j) => j !== i) })
-                    }
-                  >
-                    <Icon name="close" className="size-4" />
-                  </button>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-          <tfoot>
-            <tr className="font-semibold">
-              <td className="pt-2" colSpan={2}>
-                <button
-                  type="button"
-                  className="chip"
-                  onClick={() => onChange({ ...draft, items: [...draft.items, EMPTY_ITEM] })}
+      <div className="grid gap-3 text-sm sm:gap-1">
+        <div
+          className={`${ROW} hidden text-xs font-medium text-stone-500 sm:grid dark:text-stone-400`}
+          aria-hidden="true"
+        >
+          <span>Food</span>
+          <span>Portion</span>
+          <span className="text-right">kcal</span>
+          <span className="text-right text-protein">P g</span>
+          <span className="text-right text-carbs">C g</span>
+          <span className="text-right text-fat">F g</span>
+        </div>
+        {draft.items.map((item, i) => (
+          <div
+            // biome-ignore lint/suspicious/noArrayIndexKey: rows have no identity of their own
+            key={i}
+            className={`${ROW} border-b border-stone-100 pb-3 sm:border-0 sm:pb-0 dark:border-stone-800`}
+          >
+            <input
+              className="input col-span-full px-2 sm:col-span-1"
+              aria-label="Food"
+              placeholder="Food"
+              dir="auto"
+              value={item.name}
+              onChange={(e) => setItem(i, { ...item, name: e.target.value })}
+            />
+            <input
+              className="input col-span-full px-2 sm:col-span-1"
+              aria-label="Portion"
+              placeholder="Portion"
+              dir="auto"
+              value={item.quantity}
+              onChange={(e) => setItem(i, { ...item, quantity: e.target.value })}
+            />
+            {NUMBERS.map((k) => (
+              <div key={k}>
+                <span
+                  className="text-xs text-stone-500 sm:hidden dark:text-stone-400"
+                  aria-hidden="true"
                 >
-                  + Add a food
-                </button>
-              </td>
-              <td className="num pt-2 text-right">{Math.round(totals.kcal)}</td>
-              <td className="num pt-2 text-right">{Math.round(totals.protein)}</td>
-              <td className="num pt-2 text-right">{Math.round(totals.carbs)}</td>
-              <td className="num pt-2 text-right">{Math.round(totals.fat)}</td>
-              <td />
-            </tr>
-          </tfoot>
-        </table>
+                  {k}
+                </span>
+                <DecimalInput
+                  label={k}
+                  className="px-2 text-right"
+                  value={item[k]}
+                  onChange={(n) => setItem(i, { ...item, [k]: n })}
+                />
+              </div>
+            ))}
+            <button
+              type="button"
+              className="grid h-9 place-items-center self-end rounded-lg text-stone-500 dark:text-stone-400 hover:text-rose-600 sm:self-center"
+              aria-label={`Remove ${item.name || "item"}`}
+              onClick={() => onChange({ ...draft, items: draft.items.filter((_, j) => j !== i) })}
+            >
+              <Icon name="close" className="size-4" />
+            </button>
+          </div>
+        ))}
+        <div className={`${ROW} items-center font-semibold`}>
+          <div className="col-span-full sm:col-span-2">
+            <button
+              type="button"
+              className="chip"
+              onClick={() => onChange({ ...draft, items: [...draft.items, EMPTY_ITEM] })}
+            >
+              + Add a food
+            </button>
+          </div>
+          {NUMBERS.map((k) => (
+            <span key={k} className="num pr-2 text-right">
+              {Math.round(totals[k])}
+            </span>
+          ))}
+        </div>
       </div>
 
       {draft.notes ? (
@@ -202,6 +196,7 @@ export function MealEditor({
         >
           <input
             className="input"
+            aria-label="Correction for the AI"
             placeholder="Tell the AI what to fix: “it was a double portion”, “no butter”…"
             value={correction}
             onChange={(e) => setCorrection(e.target.value)}
@@ -229,9 +224,7 @@ export function MealEditor({
           <Button
             busy={saving}
             disabled={draft.items.length === 0 || !draft.title.trim()}
-            onClick={() =>
-              onSave({ ...draft, items: draft.items.filter((i) => i.name.trim()).map(roundItem) })
-            }
+            onClick={() => onSave({ ...draft, items: filledItems(draft) })}
           >
             {saveLabel}
           </Button>

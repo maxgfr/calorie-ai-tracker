@@ -7,7 +7,20 @@
  * meal leaves a tombstone so it is not brought back, and the profile with its
  * goals goes with the latest save.
  */
-import type { ChatMessage, Entry, Goals, Profile } from "./model";
+import { parseDay } from "./dates";
+import {
+  ACTIVITIES,
+  type ChatMessage,
+  DEFAULT_GOALS,
+  DEFAULT_PROFILE,
+  type Entry,
+  type FoodItem,
+  type Goals,
+  MEAL_TYPES,
+  OBJECTIVES,
+  type Profile,
+  SEXES,
+} from "./model";
 
 export const SYNC_FILE = "calorie-ai-tracker.json";
 
@@ -48,7 +61,8 @@ export function emptySnapshot(): Snapshot {
   };
 }
 
-const stamp = (e: SyncedEntry) => e.updated ?? e.time;
+/** When a meal was last changed. */
+export const stamp = (e: { time: number; updated?: number }) => e.updated ?? e.time;
 
 /** Both sides joined. Order-independent, and merging a result again changes nothing. */
 export function merge(a: Snapshot, b: Snapshot): Snapshot {
@@ -105,21 +119,139 @@ export function fromBase64(text: string): Uint8Array<ArrayBuffer> {
   return bytes;
 }
 
-/** A file of this app, with every field present: anything else is refused. */
-export function parseSnapshot(text: string): Snapshot {
+type Raw = Record<string, unknown>;
+
+const isObject = (v: unknown): v is Raw => typeof v === "object" && v !== null && !Array.isArray(v);
+const number = (v: unknown, fallback = 0) =>
+  typeof v === "number" && Number.isFinite(v) ? v : fallback;
+const string = (v: unknown, fallback = "") => (typeof v === "string" ? v : fallback);
+const oneOf = <T extends string>(v: unknown, values: readonly T[], fallback: T) =>
+  values.includes(v as T) ? (v as T) : fallback;
+
+function readItem(raw: unknown): FoodItem {
+  const item = isObject(raw) ? raw : {};
+  return {
+    ...item,
+    name: string(item.name),
+    quantity: string(item.quantity),
+    kcal: number(item.kcal),
+    protein: number(item.protein),
+    carbs: number(item.carbs),
+    fat: number(item.fat),
+  };
+}
+
+/** A meal every view can show, or null when it has no id, no day or no foods. */
+function readEntry(raw: unknown): SyncedEntry | null {
+  if (!isObject(raw) || !Array.isArray(raw.items)) return null;
+  const { id, date } = raw;
+  if (typeof id !== "string" || !id) return null;
+  if (typeof date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return null;
+  const entry = {
+    ...raw,
+    id,
+    date,
+    time: number(raw.time, parseDay(date).getTime()),
+    mealType: oneOf(raw.mealType, MEAL_TYPES, "snack"),
+    title: string(raw.title),
+    items: raw.items.map(readItem),
+  } as SyncedEntry;
+  for (const key of ["photo", "input", "notes"] as const) {
+    if (key in entry && typeof entry[key] !== "string") delete entry[key];
+  }
+  if ("updated" in entry && !Number.isFinite(entry.updated)) delete entry.updated;
+  return entry;
+}
+
+function readSettings(raw: unknown): Snapshot["settings"] {
+  if (!isObject(raw)) return null;
+  const p = isObject(raw.profile) ? raw.profile : {};
+  const g = isObject(raw.goals) ? raw.goals : {};
+  return {
+    profile: {
+      ...p,
+      sex: oneOf(p.sex, SEXES, DEFAULT_PROFILE.sex),
+      age: number(p.age, DEFAULT_PROFILE.age),
+      heightCm: number(p.heightCm, DEFAULT_PROFILE.heightCm),
+      weightKg: number(p.weightKg, DEFAULT_PROFILE.weightKg),
+      activity: oneOf(
+        p.activity,
+        Object.keys(ACTIVITIES) as Profile["activity"][],
+        DEFAULT_PROFILE.activity,
+      ),
+      objective: oneOf(
+        p.objective,
+        Object.keys(OBJECTIVES) as Profile["objective"][],
+        DEFAULT_PROFILE.objective,
+      ),
+      notes: string(p.notes),
+    },
+    goals: {
+      kcal: number(g.kcal, DEFAULT_GOALS.kcal),
+      protein: number(g.protein, DEFAULT_GOALS.protein),
+      carbs: number(g.carbs, DEFAULT_GOALS.carbs),
+      fat: number(g.fat, DEFAULT_GOALS.fat),
+      ...(typeof g.rationale === "string" ? { rationale: g.rationale } : {}),
+    },
+    updated: number(raw.updated),
+  };
+}
+
+function readChat(raw: unknown): ChatMessage[] {
+  return (Array.isArray(raw) ? raw : [])
+    .filter(
+      (m) =>
+        isObject(m) &&
+        typeof m.id === "string" &&
+        (m.role === "user" || m.role === "assistant") &&
+        typeof m.text === "string" &&
+        Number.isFinite(m.time),
+    )
+    .map((m) => {
+      if (!("sources" in m)) return m;
+      const { sources, ...rest } = m;
+      const pages = (Array.isArray(sources) ? sources : []).filter(
+        (s) => isObject(s) && typeof s.url === "string" && /^https?:\/\//i.test(s.url),
+      );
+      return pages.length ? { ...rest, sources: pages } : rest;
+    });
+}
+
+/**
+ * A file of this app, with every field present and of the right kind: it comes
+ * from outside, and one odd value would break every page that shows it. A file
+ * with a damaged meal is refused whole, so that it is never written over.
+ */
+export function parseSnapshot(text: string, name = "The file on GitHub"): Snapshot {
   let data: Partial<Snapshot> | null;
   try {
     data = JSON.parse(text);
   } catch {
-    throw new SyncError("The file on GitHub is not valid JSON.");
+    throw new SyncError(`${name} is not valid JSON.`);
   }
   if (data?.app !== "calorie-ai-tracker" || !Array.isArray(data.entries)) {
-    throw new SyncError("The file on GitHub is not calorie-ai-tracker data.");
+    throw new SyncError(`${name} is not calorie-ai-tracker data.`);
   }
   if (data.version !== 1) {
-    throw new SyncError("The file on GitHub comes from a newer version of the app: reload it.");
+    throw new SyncError(`${name} comes from a newer version of the app: reload it.`);
   }
-  return { ...emptySnapshot(), ...data };
+  const entries = data.entries.map((raw, i) => {
+    const entry = readEntry(raw);
+    if (!entry) throw new SyncError(`${name} is damaged (meal ${i + 1}): nothing was changed.`);
+    return entry;
+  });
+  const deleted = isObject(data.deleted) ? data.deleted : {};
+  return {
+    app: "calorie-ai-tracker",
+    version: 1,
+    entries,
+    deleted: Object.fromEntries(
+      Object.entries(deleted).filter(([, time]) => Number.isFinite(time)),
+    ),
+    settings: readSettings(data.settings),
+    chat: readChat(data.chat),
+    chatCleared: number(data.chatCleared),
+  };
 }
 
 type Fetch = (input: string, init?: RequestInit) => Promise<Response>;

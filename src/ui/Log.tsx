@@ -9,7 +9,7 @@ import { dayKey } from "../data/dates";
 import { NOT_STORED } from "../data/db";
 import { type EntrySource, MEAL_TYPES, type MealType, newId } from "../data/model";
 import { Button, Icon, type IconName, Notice, PageTitle } from "./kit";
-import { type Draft, MealEditor } from "./MealEditor";
+import { type Draft, EMPTY_ITEM, MealEditor } from "./MealEditor";
 import { go, href } from "./router";
 import { useApp } from "./state";
 
@@ -66,7 +66,7 @@ function useRecorder() {
 }
 
 export function Log({ date }: { date?: string | undefined }) {
-  const { settings, saveEntry } = useApp();
+  const { settings, today, saveEntry } = useApp();
   const [mode, setMode] = useState<Mode>("text");
   const [text, setText] = useState("");
   const [mealType, setMealType] = useState<MealType | "auto">("auto");
@@ -79,8 +79,9 @@ export function Log({ date }: { date?: string | undefined }) {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [source, setSource] = useState<EntrySource>("text");
   const recorder = useRecorder();
-  const fileInput = useRef<HTMLInputElement>(null);
-  const day = date ?? dayKey();
+  const camera = useRef<HTMLInputElement>(null);
+  const library = useRef<HTMLInputElement>(null);
+  const day = date ?? today;
 
   useEffect(() => () => (photo ? URL.revokeObjectURL(photo.url) : undefined), [photo]);
 
@@ -113,7 +114,23 @@ export function Log({ date }: { date?: string | undefined }) {
     }
   }
 
-  async function pickPhoto(file: File | undefined) {
+  /** Without the AI: no model yet, or one that does not answer. */
+  function byHand() {
+    setError(null);
+    setAnswer(null);
+    setSource("manual");
+    setDraft({
+      title: text.trim().slice(0, 80),
+      mealType: mealType === "auto" ? "snack" : mealType,
+      date: day,
+      items: [EMPTY_ITEM],
+    });
+  }
+
+  async function pickPhoto(input: HTMLInputElement) {
+    const file = input.files?.[0];
+    // The same photo can then be picked again.
+    input.value = "";
     if (!file) return;
     setError(null);
     try {
@@ -201,19 +218,12 @@ export function Log({ date }: { date?: string | undefined }) {
               Open settings
             </Button>
           </div>
-          <p className="text-sm text-stone-500">
+          <p className="text-sm text-stone-500 dark:text-stone-400">
             Or{" "}
             <button
               type="button"
               className="font-medium text-brand-700 underline dark:text-brand-400"
-              onClick={() =>
-                setDraft({
-                  title: "",
-                  mealType: "snack",
-                  date: day,
-                  items: [{ name: "", quantity: "", kcal: 0, protein: 0, carbs: 0, fat: 0 }],
-                })
-              }
+              onClick={byHand}
             >
               enter it by hand
             </button>
@@ -238,7 +248,7 @@ export function Log({ date }: { date?: string | undefined }) {
     <>
       <PageTitle
         title="Log a meal"
-        subtitle={day === dayKey() ? "Describe it, snap it or say it." : `For ${day}`}
+        subtitle={day === today ? "Describe it, snap it or say it." : `For ${day}`}
       />
 
       {draft ? (
@@ -282,7 +292,7 @@ export function Log({ date }: { date?: string | undefined }) {
                 className={`flex items-center justify-center gap-2 rounded-lg py-2 text-sm font-medium transition ${
                   mode === m.id
                     ? "bg-white shadow-sm dark:bg-stone-950"
-                    : "text-stone-500 hover:text-stone-800 dark:hover:text-stone-200"
+                    : "text-stone-600 dark:text-stone-400 hover:text-stone-800 dark:hover:text-stone-200"
                 }`}
               >
                 <Icon name={m.icon} className="size-4" />
@@ -301,6 +311,8 @@ export function Log({ date }: { date?: string | undefined }) {
             >
               <textarea
                 className="input min-h-28 resize-y text-base"
+                aria-label="What did you eat?"
+                dir="auto"
                 placeholder="What did you eat? Quantities help: “150 g of grilled salmon, rice, a glass of white wine”"
                 value={text}
                 onChange={(e) => setText(e.target.value)}
@@ -325,39 +337,51 @@ export function Log({ date }: { date?: string | undefined }) {
 
           {mode === "photo" ? (
             <div className="grid gap-3">
+              {/* A phone opens the camera for the first, the photo library for the second. */}
               <input
-                ref={fileInput}
+                ref={camera}
                 type="file"
                 accept="image/*"
                 capture="environment"
                 className="hidden"
-                onChange={(e) => void pickPhoto(e.target.files?.[0])}
+                onChange={(e) => void pickPhoto(e.currentTarget)}
+              />
+              <input
+                ref={library}
+                type="file"
+                accept="image/*"
+                className="hidden"
+                onChange={(e) => void pickPhoto(e.currentTarget)}
               />
               {photo ? (
-                <button
-                  type="button"
-                  onClick={() => fileInput.current?.click()}
-                  className="overflow-hidden rounded-xl"
-                  aria-label="Choose another photo"
+                <img
+                  src={photo.url}
+                  alt="Your meal"
+                  className="max-h-72 w-full rounded-xl object-cover"
+                />
+              ) : null}
+              <div className={`grid grid-cols-2 gap-2 ${photo ? "" : "h-36"}`}>
+                <Button
+                  variant="secondary"
+                  icon="camera"
+                  className="border-dashed"
+                  onClick={() => camera.current?.click()}
                 >
-                  <img src={photo.url} alt="Your meal" className="max-h-72 w-full object-cover" />
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => fileInput.current?.click()}
-                  className="grid h-44 place-items-center rounded-xl border-2 border-dashed border-stone-300 text-stone-500 transition hover:border-brand-500 hover:text-brand-700 dark:border-stone-700"
+                  Take a photo
+                </Button>
+                <Button
+                  variant="secondary"
+                  icon="photo"
+                  className="border-dashed"
+                  onClick={() => library.current?.click()}
                 >
-                  <span className="grid justify-items-center gap-2">
-                    <Icon name="camera" className="size-8" />
-                    <span className="text-sm font-medium">
-                      Take or choose a photo of your plate
-                    </span>
-                  </span>
-                </button>
-              )}
+                  Choose a photo
+                </Button>
+              </div>
               <input
                 className="input"
+                aria-label="Details"
+                dir="auto"
                 placeholder="Optional details: “half the fries”, “cooked in olive oil”"
                 value={text}
                 onChange={(e) => setText(e.target.value)}
@@ -398,12 +422,22 @@ export function Log({ date }: { date?: string | undefined }) {
                     ? "Listening… tap to stop."
                     : "Tap and say what you ate, with quantities if you know them.")}
               </p>
-              <p className="text-center text-xs text-stone-400">
+              <p className="text-center text-xs text-stone-500 dark:text-stone-400">
                 {voiceLabel(voiceRoute(settings))}
               </p>
               <MealTypePicker value={mealType} onChange={setMealType} />
             </div>
           ) : null}
+
+          {busy ? null : (
+            <button
+              type="button"
+              className="justify-self-center rounded-lg px-2 py-1 text-sm font-medium text-brand-700 underline underline-offset-2 dark:text-brand-400"
+              onClick={byHand}
+            >
+              Enter it by hand
+            </button>
+          )}
         </div>
       )}
 
@@ -413,7 +447,7 @@ export function Log({ date }: { date?: string | undefined }) {
         </div>
       ) : null}
 
-      <p className="mt-6 text-center text-xs text-stone-400">
+      <p className="mt-6 text-center text-xs text-stone-500 dark:text-stone-400">
         Estimates are approximate.{" "}
         <a className="underline" href={href({ name: "day" })}>
           Back to today

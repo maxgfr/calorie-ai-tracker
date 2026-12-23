@@ -1,5 +1,5 @@
 /** Small building blocks shared by the views. */
-import type { ButtonHTMLAttributes, ReactNode } from "react";
+import { type ButtonHTMLAttributes, type ReactNode, useState } from "react";
 import type { Nutrients } from "../data/model";
 
 const ICONS = {
@@ -13,6 +13,8 @@ const ICONS = {
   gear: "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Zm7.4-3a7.4 7.4 0 0 0-.1-1.2l2-1.6-2-3.4-2.4 1a7.5 7.5 0 0 0-2-1.2L14.5 3h-5l-.4 2.6a7.5 7.5 0 0 0-2 1.2l-2.4-1-2 3.4 2 1.6a7.4 7.4 0 0 0 0 2.4l-2 1.6 2 3.4 2.4-1a7.5 7.5 0 0 0 2 1.2l.4 2.6h5l.4-2.6a7.5 7.5 0 0 0 2-1.2l2.4 1 2-3.4-2-1.6c.1-.4.1-.8.1-1.2Z",
   camera:
     "M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1Zm8 9a4 4 0 1 0 0-8 4 4 0 0 0 0 8Z",
+  photo:
+    "M5 4h14a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1Zm-1 12 5-5 4 4 2-2 5 4M15 9h.01",
   mic: "M12 15a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3Zm7-3a7 7 0 0 1-14 0m7 7v3",
   text: "M4 6h16M4 12h16M4 18h10",
   trash: "M4 7h16M10 11v6m4-6v6M6 7l1 13h10l1-13M9 7V4h6v3",
@@ -57,7 +59,7 @@ const VARIANTS: Record<Variant, string> = {
     "border border-stone-300 bg-white text-stone-800 hover:bg-stone-100 dark:border-stone-700 dark:bg-stone-900 dark:text-stone-100 dark:hover:bg-stone-800",
   ghost:
     "text-stone-600 hover:bg-stone-100 hover:text-stone-900 dark:text-stone-300 dark:hover:bg-stone-800 dark:hover:text-white",
-  danger: "text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950",
+  danger: "text-rose-700 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950",
 };
 
 export function Button({
@@ -131,6 +133,48 @@ export function Notice({
   );
 }
 
+const toNumber = (text: string) => Number(text.replace(",", ".")) || 0;
+
+/**
+ * A number typed the way it is written: with a comma or a point, whatever the
+ * browser's language, and empty while it is being changed. Never negative.
+ */
+export function DecimalInput({
+  value,
+  onChange,
+  label,
+  className = "",
+}: {
+  value: number;
+  onChange: (n: number) => void;
+  /** Its name, for screen readers; also shown next to it. */
+  label: string;
+  className?: string;
+}) {
+  const shown = String(Number.isFinite(value) ? value : 0);
+  const [text, setText] = useState(shown);
+  // Changed from outside (an AI estimate, the baseline): what was typed no longer holds.
+  if (toNumber(text) !== Number(shown)) setText(shown);
+  return (
+    <input
+      className={`input num ${className}`}
+      aria-label={label}
+      type="text"
+      inputMode="decimal"
+      autoComplete="off"
+      value={text}
+      onFocus={(e) => value === 0 && e.target.select()}
+      onChange={(e) => {
+        const next = e.target.value.trim();
+        if (!/^\d*[.,]?\d*$/.test(next)) return;
+        setText(next);
+        onChange(toNumber(next));
+      }}
+      onBlur={() => setText(shown)}
+    />
+  );
+}
+
 export function PageTitle({
   title,
   subtitle,
@@ -142,10 +186,12 @@ export function PageTitle({
 }) {
   return (
     <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
-      <div>
+      <div className="min-w-0">
         <h1 className="text-2xl font-bold tracking-tight">{title}</h1>
         {subtitle ? (
-          <p className="mt-0.5 text-sm text-stone-500 dark:text-stone-400">{subtitle}</p>
+          <p className="mt-0.5 text-sm wrap-anywhere text-stone-500 dark:text-stone-400">
+            {subtitle}
+          </p>
         ) : null}
       </div>
       {children}

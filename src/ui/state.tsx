@@ -15,6 +15,7 @@ import {
   useState,
 } from "react";
 import { llm, loadLlmSettings, savedSettings } from "../ai/settings";
+import { dayKey } from "../data/dates";
 import * as db from "../data/db";
 import {
   DEFAULT_GOALS,
@@ -23,7 +24,7 @@ import {
   type Goals,
   type Profile,
 } from "../data/model";
-import { type SyncConfig, syncRepo } from "../data/sync";
+import { type SyncConfig, SyncError, syncRepo } from "../data/sync";
 
 export interface SyncStatus {
   /** Where the data goes, without the token; null when sync is off. */
@@ -38,8 +39,53 @@ const NO_SYNC: SyncStatus = { target: null, syncing: false, error: null, lastSyn
 /** How long after a change the sync waits for the next one. */
 const SYNC_DELAY = 2000;
 
+/** A request without an answer by then has failed. Long: years of photos take a while to upload. */
+const SYNC_TIMEOUT = 300_000;
+
+/** How long a deleted meal can be brought back with one tap. */
+const UNDO_DELAY = 10_000;
+
+/** The meal deleted last, which can come back, or could not be deleted. */
+export interface Removed {
+  entry: Entry;
+  error?: string;
+}
+
+/** Today's key, right after midnight too on a page left open. */
+function useToday(): string {
+  const [today, setToday] = useState(() => dayKey());
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout>;
+    const check = () => {
+      setToday(dayKey());
+      const midnight = new Date();
+      midnight.setHours(24, 0, 1, 0);
+      clearTimeout(timer);
+      timer = setTimeout(check, midnight.getTime() - Date.now());
+    };
+    check();
+    // Timers sleep with the device: checked again when the page is looked at.
+    document.addEventListener("visibilitychange", check);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", check);
+    };
+  }, []);
+  return today;
+}
+
+/** The previous value when the new one says the same, so that forms are not filled in again. */
+const kept =
+  <T,>(next: T) =>
+  (previous: T): T =>
+    JSON.stringify(previous) === JSON.stringify(next) ? previous : next;
+
 interface AppState {
   ready: boolean;
+  /** Local calendar day, YYYY-MM-DD. */
+  today: string;
+  /** The stored data could not be read: what shows is not what the user has. */
+  unreadable: boolean;
   entries: Entry[];
   profile: Profile;
   goals: Goals;
@@ -49,7 +95,13 @@ interface AppState {
   /** Goes up each time a sync rewrites the data, for views that read it themselves. */
   revision: number;
   saveEntry(entry: Entry): Promise<void>;
-  removeEntry(id: string): Promise<void>;
+  /** Resolves with false when the storage refused it: the meal is still there. */
+  removeEntry(id: string): Promise<boolean>;
+  removed: Removed | null;
+  undoRemove(): Promise<void>;
+  dismissRemoved(): void;
+  /** Adds back what a downloaded copy holds; resolves with the number of meals restored. */
+  restore(text: string): Promise<number>;
   saveProfile(profile: Profile, goals: Goals): Promise<void>;
   resetAll(): Promise<void>;
   /** Syncs once with this repository and keeps it if that works. */
@@ -62,6 +114,9 @@ const Ctx = createContext<AppState | null>(null);
 
 export function AppProvider({ children }: { children: ReactNode }) {
   const [ready, setReady] = useState(false);
+  const [unreadable, setUnreadable] = useState(false);
+  const [removed, setRemoved] = useState<Removed | null>(null);
+  const today = useToday();
   const [entries, setEntries] = useState<Entry[]>([]);
   const [profile, setProfile] = useState<Profile>(DEFAULT_PROFILE);
   const [goals, setGoals] = useState<Goals>(DEFAULT_GOALS);
@@ -70,13 +125,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const syncConfig = useRef<SyncConfig | null>(null);
   const running = useRef<Promise<boolean> | null>(null);
   const again = useRef(false);
+  const requests = useRef<AbortController | null>(null);
   const llmState = useLlmSettings(llm);
 
   const reload = useCallback(async () => {
     const [list, s] = await Promise.all([db.allEntries(), db.loadSettings()]);
     setEntries(list);
-    setProfile(s.profile);
-    setGoals(s.goals);
+    setProfile(kept(s.profile));
+    setGoals(kept(s.goals));
+    setUnreadable(false);
   }, []);
 
   const syncNow = useCallback((): Promise<boolean> => {
@@ -87,14 +144,22 @@ export function AppProvider({ children }: { children: ReactNode }) {
       again.current = true;
       return running.current;
     }
+    const controller = new AbortController();
+    requests.current = controller;
+    const request = (url: string, init?: RequestInit) => {
+      const late = new SyncError("GitHub did not answer in time.");
+      const timer = setTimeout(() => controller.abort(late), SYNC_TIMEOUT);
+      return fetch(url, { ...init, signal: controller.signal }).finally(() => clearTimeout(timer));
+    };
     const run = async () => {
       setSync((s) => ({ ...s, syncing: true, error: null }));
       try {
         do {
           again.current = false;
-          const merged = await syncRepo(config, await db.exportSnapshot());
+          const merged = await syncRepo(config, await db.exportSnapshot(), request);
           if (syncConfig.current !== config) return false;
           await db.applySnapshot(merged);
+          if (syncConfig.current !== config) return false;
         } while (again.current);
         const now = Date.now();
         const kept = await db.saveSync(config, now);
@@ -119,8 +184,19 @@ export function AppProvider({ children }: { children: ReactNode }) {
     return running.current;
   }, [reload]);
 
+  /** Turns the sync off and waits for the one under way, which could still write. */
+  const stopSync = useCallback(async () => {
+    syncConfig.current = null;
+    requests.current?.abort();
+    await running.current;
+  }, []);
+
   useEffect(() => {
-    Promise.all([reload(), db.loadSync(), loadLlmSettings()])
+    const data = reload().catch((err) => {
+      setUnreadable(true);
+      throw err;
+    });
+    Promise.all([data, db.loadSync(), loadLlmSettings()])
       .then(([, saved]) => {
         if (!saved) return;
         syncConfig.current = saved.config;
@@ -150,6 +226,27 @@ export function AppProvider({ children }: { children: ReactNode }) {
     };
   }, [syncNow]);
 
+  // A change made in another tab of this browser shows here too.
+  useEffect(
+    () =>
+      db.onOtherTab((message) => {
+        // Everything was deleted there: a sync from here would bring it all back.
+        const settled = message === "cleared" ? stopSync().then(() => setSync(NO_SYNC)) : null;
+        void Promise.resolve(settled)
+          .then(reload)
+          .then(() => setRevision((r) => r + 1))
+          .catch(() => {});
+      }),
+    [reload, stopSync],
+  );
+
+  // The offer to bring a meal back does not stay on the screen.
+  useEffect(() => {
+    if (!removed) return;
+    const timer = setTimeout(() => setRemoved(null), UNDO_DELAY);
+    return () => clearTimeout(timer);
+  }, [removed]);
+
   const connectSync = useCallback(
     async (config: SyncConfig) => {
       const previous = syncConfig.current;
@@ -166,10 +263,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
   );
 
   const disconnectSync = useCallback(async () => {
-    syncConfig.current = null;
+    await stopSync();
     await db.clearSync();
     setSync(NO_SYNC);
-  }, []);
+  }, [stopSync]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: re-read when the store saves
   const settings = useMemo(() => savedSettings(), [llmState.saved]);
@@ -182,10 +279,44 @@ export function AppProvider({ children }: { children: ReactNode }) {
     );
   }, []);
 
-  const removeEntry = useCallback(async (id: string) => {
-    await db.deleteEntry(id);
-    setEntries((list) => list.filter((e) => e.id !== id));
-  }, []);
+  const removeEntry = useCallback(
+    async (id: string) => {
+      const entry = entries.find((e) => e.id === id);
+      if (!entry) return false;
+      try {
+        await db.deleteEntry(id);
+      } catch {
+        setRemoved({ entry, error: db.NOT_DELETED });
+        return false;
+      }
+      setEntries((list) => list.filter((e) => e.id !== id));
+      setRemoved({ entry });
+      return true;
+    },
+    [entries],
+  );
+
+  const undoRemove = useCallback(async () => {
+    if (!removed) return;
+    try {
+      await saveEntry(removed.entry);
+      setRemoved(null);
+    } catch {
+      setRemoved({ entry: removed.entry, error: db.NOT_STORED });
+    }
+  }, [removed, saveEntry]);
+
+  const dismissRemoved = useCallback(() => setRemoved(null), []);
+
+  const restore = useCallback(
+    async (text: string) => {
+      const count = await db.restoreCopy(text);
+      await reload();
+      setRevision((r) => r + 1);
+      return count;
+    },
+    [reload],
+  );
 
   const saveProfile = useCallback(async (p: Profile, g: Goals) => {
     await db.saveSettings({ profile: p, goals: g });
@@ -194,17 +325,20 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const resetAll = useCallback(async () => {
-    syncConfig.current = null;
+    await stopSync();
     await db.clearAll();
+    setRemoved(null);
     setSync(NO_SYNC);
     setEntries([]);
     setProfile(DEFAULT_PROFILE);
     setGoals(DEFAULT_GOALS);
-  }, []);
+  }, [stopSync]);
 
   const value = useMemo(
     () => ({
       ready,
+      today,
+      unreadable,
       entries,
       profile,
       goals,
@@ -213,6 +347,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
       revision,
       saveEntry,
       removeEntry,
+      removed,
+      undoRemove,
+      dismissRemoved,
+      restore,
       saveProfile,
       resetAll,
       connectSync,
@@ -221,6 +359,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }),
     [
       ready,
+      today,
+      unreadable,
       entries,
       profile,
       goals,
@@ -229,6 +369,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
       revision,
       saveEntry,
       removeEntry,
+      removed,
+      undoRemove,
+      dismissRemoved,
+      restore,
       saveProfile,
       resetAll,
       connectSync,

@@ -4,12 +4,12 @@ import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { AiError, canSearch } from "../ai/call";
 import { coachReply } from "../ai/coach";
-import { dayKey, weekStart } from "../data/dates";
+import { weekStart } from "../data/dates";
 import * as db from "../data/db";
 import { type AnswerEnd, type ChatMessage, newId } from "../data/model";
 import { streak, weekSummary } from "../data/stats";
 import { Button, Icon, Notice, PageTitle, Spinner } from "./kit";
-import { go } from "./router";
+import { go, isOwnQuestion } from "./router";
 import { useApp } from "./state";
 
 const STARTERS = [
@@ -32,7 +32,7 @@ const END_NOTES: Record<AnswerEnd, string> = {
 const COMPOSER_MAX = 160;
 
 export function Coach({ ask }: { ask?: string | undefined }) {
-  const { entries, profile, goals, settings, revision } = useApp();
+  const { entries, profile, goals, settings, revision, today } = useApp();
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState("");
   const [streaming, setStreaming] = useState<string | null>(null);
@@ -46,7 +46,6 @@ export function Coach({ ask }: { ask?: string | undefined }) {
   const composer = useRef<HTMLTextAreaElement>(null);
   const reveal = useRef<string | null>(null);
   const asked = useRef(false);
-  const today = dayKey();
 
   const context = useMemo(() => {
     const start = weekStart(today);
@@ -151,7 +150,8 @@ export function Coach({ ask }: { ask?: string | undefined }) {
     if (ask && settings && loaded && !asked.current) {
       asked.current = true;
       history.replaceState(null, "", "#/coach");
-      void send(ask);
+      if (isOwnQuestion(ask)) void send(ask);
+      else setInput(ask);
     }
   });
 
@@ -228,12 +228,18 @@ export function Coach({ ask }: { ask?: string | undefined }) {
             <Button
               variant="danger"
               onClick={() =>
-                void db.clearChat().then(() => {
-                  setMessages([]);
-                  setTurn(null);
-                  setError(null);
-                  setConfirmClear(false);
-                })
+                void db.clearChat().then(
+                  () => {
+                    setMessages([]);
+                    setTurn(null);
+                    setError(null);
+                    setConfirmClear(false);
+                  },
+                  () => {
+                    setError({ message: db.NOT_DELETED, retry: false });
+                    setConfirmClear(false);
+                  },
+                )
               }
             >
               Clear
@@ -289,7 +295,7 @@ export function Coach({ ask }: { ask?: string | undefined }) {
       </div>
 
       <form
-        className="sticky bottom-20 mt-4 flex items-end gap-2 rounded-2xl border border-stone-200 bg-white/90 p-2 shadow-lg backdrop-blur focus-within:border-brand-500 sm:bottom-4 dark:border-stone-800 dark:bg-stone-900/90"
+        className="sticky bottom-[calc(5rem+env(safe-area-inset-bottom))] mt-4 flex items-end gap-2 rounded-2xl border border-stone-200 bg-white/90 p-2 shadow-lg backdrop-blur focus-within:border-brand-500 sm:bottom-4 dark:border-stone-800 dark:bg-stone-900/90"
         onSubmit={(e) => {
           e.preventDefault();
           void send(input);
@@ -298,7 +304,7 @@ export function Coach({ ask }: { ask?: string | undefined }) {
         <textarea
           ref={composer}
           rows={1}
-          className="max-h-40 min-w-0 flex-1 resize-none bg-transparent px-2 py-1.5 text-base outline-none placeholder:text-stone-400 sm:text-sm dark:placeholder:text-stone-500"
+          className="max-h-40 min-w-0 flex-1 resize-none bg-transparent px-2 py-1.5 text-base outline-none placeholder:text-stone-500 sm:text-sm dark:placeholder:text-stone-400"
           placeholder="Ask about your meals, goals, ideas…"
           value={input}
           onChange={(e) => setInput(e.target.value)}
@@ -343,9 +349,9 @@ function Bubble({ message, live = false }: { message: ChatMessage; live?: boolea
       className={`flex scroll-mt-20 flex-col gap-1 ${mine ? "items-end" : "items-start"}`}
     >
       <div
-        className={`max-w-[85%] min-w-0 rounded-2xl px-4 py-2.5 text-sm leading-relaxed ${
+        className={`max-w-[85%] min-w-0 rounded-2xl px-4 py-2.5 text-sm leading-relaxed wrap-anywhere ${
           mine
-            ? "rounded-br-md bg-brand-700 whitespace-pre-wrap text-white dark:bg-brand-600"
+            ? "rounded-br-md bg-brand-700 whitespace-pre-wrap text-white"
             : "markdown rounded-bl-md border border-stone-200 bg-white dark:border-stone-800 dark:bg-stone-900"
         }`}
       >
@@ -392,14 +398,14 @@ function Sources({ sources }: { sources: NonNullable<ChatMessage["sources"]> }) 
         {sources.map((s) => (
           <li key={s.url} className="min-w-0 truncate">
             <a
-              href={s.url}
+              href={/^https?:\/\//i.test(s.url) ? s.url : undefined}
               target="_blank"
               rel="noreferrer"
               className="underline underline-offset-2 hover:text-stone-900 dark:hover:text-white"
             >
               {s.title || hostOf(s.url)}
             </a>
-            {s.title ? <span className="ml-1 opacity-70">{hostOf(s.url)}</span> : null}
+            {s.title ? <span className="ml-1">{hostOf(s.url)}</span> : null}
           </li>
         ))}
       </ol>

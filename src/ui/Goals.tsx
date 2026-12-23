@@ -1,7 +1,7 @@
 /** Your profile, and daily goals proposed by the AI or set by hand. */
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { suggestGoals } from "../ai/goals";
-import { dayKey, weekStart } from "../data/dates";
+import { weekStart } from "../data/dates";
 import { NOT_STORED } from "../data/db";
 import { baselineGoals, maintenanceKcal } from "../data/energy";
 import {
@@ -15,7 +15,7 @@ import {
   type Sex,
 } from "../data/model";
 import { kcalFromMacros, weekSummary } from "../data/stats";
-import { Button, Notice, PageTitle } from "./kit";
+import { Button, DecimalInput, Notice, PageTitle } from "./kit";
 import { useApp } from "./state";
 
 function NumberField({
@@ -23,39 +23,31 @@ function NumberField({
   value,
   unit,
   onChange,
-  min = 0,
-  max,
 }: {
   label: string;
   value: number;
   unit: string;
   onChange: (n: number) => void;
-  min?: number;
-  max?: number;
 }) {
   return (
-    <label>
-      <span className="label">{label}</span>
+    <div>
+      <span className="label" aria-hidden="true">
+        {label}
+      </span>
       <div className="relative">
-        <input
-          className="input num pr-12"
-          type="number"
-          inputMode="decimal"
-          min={min}
-          {...(max !== undefined ? { max } : {})}
-          value={value}
-          onChange={(e) => onChange(Number(e.target.value) || 0)}
-        />
-        <span className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-xs text-stone-400">
+        <DecimalInput label={label} className="pr-12" value={value} onChange={onChange} />
+        <span className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-xs text-stone-500 dark:text-stone-400">
           {unit}
         </span>
       </div>
-    </label>
+    </div>
   );
 }
 
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
 export function Goals() {
-  const { profile: saved, goals: savedGoals, entries, settings, saveProfile } = useApp();
+  const { profile: saved, goals: savedGoals, entries, settings, today, saveProfile } = useApp();
   const [profile, setProfile] = useState<Profile>(saved);
   const [goals, setGoals] = useState<GoalsT>(savedGoals);
   const [busy, setBusy] = useState<"ai" | "save" | null>(null);
@@ -63,14 +55,18 @@ export function Goals() {
   const [savedAt, setSavedAt] = useState<number | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
 
-  useEffect(() => setProfile(saved), [saved]);
-  useEffect(() => setGoals(savedGoals), [savedGoals]);
+  // Saved elsewhere (another device, another tab): shown, unless it is being changed here.
+  const shown = useRef({ saved, savedGoals });
+  useEffect(() => {
+    const before = shown.current;
+    shown.current = { saved, savedGoals };
+    setProfile((p) => (same(p, before.saved) ? saved : p));
+    setGoals((g) => (same(g, before.savedGoals) ? savedGoals : g));
+  }, [saved, savedGoals]);
 
   const baseline = useMemo(() => baselineGoals(profile), [profile]);
   const macroKcal = Math.round(kcalFromMacros(goals));
-  const dirty =
-    JSON.stringify(profile) !== JSON.stringify(saved) ||
-    JSON.stringify(goals) !== JSON.stringify(savedGoals);
+  const dirty = !same(profile, saved) || !same(goals, savedGoals);
   const set = <K extends keyof Profile>(k: K, v: Profile[K]) => setProfile({ ...profile, [k]: v });
 
   async function askAi() {
@@ -78,7 +74,7 @@ export function Goals() {
     setBusy("ai");
     setError(null);
     try {
-      const week = weekSummary(entries, weekStart(dayKey()), savedGoals);
+      const week = weekSummary(entries, weekStart(today), savedGoals);
       setGoals(await suggestGoals({ settings }, profile, baseline, week));
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -128,24 +124,18 @@ export function Goals() {
             label="Age"
             unit="years"
             value={profile.age}
-            min={14}
-            max={110}
             onChange={(n) => set("age", n)}
           />
           <NumberField
             label="Height"
             unit="cm"
             value={profile.heightCm}
-            min={100}
-            max={250}
             onChange={(n) => set("heightCm", n)}
           />
           <NumberField
             label="Weight"
             unit="kg"
             value={profile.weightKg}
-            min={30}
-            max={350}
             onChange={(n) => set("weightKg", n)}
           />
         </div>
@@ -165,7 +155,9 @@ export function Goals() {
               </button>
             ))}
           </div>
-          <p className="mt-1 text-xs text-stone-500">{ACTIVITIES[profile.activity].hint}</p>
+          <p className="mt-1 text-xs text-stone-500 dark:text-stone-400">
+            {ACTIVITIES[profile.activity].hint}
+          </p>
         </div>
         <div>
           <span className="label">Objective</span>

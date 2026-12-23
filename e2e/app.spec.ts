@@ -612,3 +612,351 @@ test("a token the full storage could not keep: said, and not connected after a r
   await expect(page.getByRole("button", { name: "Connect and sync" })).toBeVisible();
   expect(errors).toEqual([]);
 });
+
+/** Logs a meal by hand from the current page's day, without a model. */
+async function logByHand(page: Page, title: string, kcal: string, food = title) {
+  await page.goto("./#/log");
+  await page.getByRole("button", { name: /enter it by hand/i }).click();
+  await page.getByLabel("Meal", { exact: true }).fill(title);
+  if (food) await page.getByLabel("Food").first().fill(food);
+  await page.getByLabel("kcal").first().fill(kcal);
+  await page.getByRole("button", { name: "Save meal" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Today" })).toBeVisible();
+}
+
+/** Every meal stored, straight from IndexedDB. */
+function storedMeals(page: Page) {
+  return page.evaluate(
+    () =>
+      new Promise<{ id: string; title: string; items: { name: string; protein: number }[] }[]>(
+        (resolve, reject) => {
+          const req = indexedDB.open("calorie-ai-tracker");
+          req.onerror = () => reject(req.error);
+          req.onsuccess = () => {
+            const all = req.result.transaction("entries").objectStore("entries").getAll();
+            all.onsuccess = () => {
+              req.result.close();
+              resolve(all.result);
+            };
+          };
+        },
+      ),
+  );
+}
+
+/** Puts a meal in IndexedDB as another tab would, with a photo when asked. */
+function putMeal(page: Page, id: string, title: string, photo = false) {
+  return page.evaluate(
+    ([mealId, mealTitle, withPhoto]) =>
+      new Promise<void>((resolve, reject) => {
+        const req = indexedDB.open("calorie-ai-tracker");
+        req.onerror = () => reject(req.error);
+        req.onsuccess = () => {
+          const now = new Date();
+          const pad = (n: number) => String(n).padStart(2, "0");
+          const tx = req.result.transaction("entries", "readwrite");
+          tx.objectStore("entries").put({
+            id: mealId,
+            date: `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`,
+            time: now.getTime(),
+            updated: now.getTime(),
+            mealType: "lunch",
+            title: mealTitle,
+            items: [{ name: "Rice", quantity: "1", kcal: 200, protein: 4, carbs: 44, fat: 1 }],
+            source: "manual",
+            ...(withPhoto ? { photo: new Blob(["jpeg"], { type: "image/jpeg" }) } : {}),
+          });
+          tx.oncomplete = () => {
+            req.result.close();
+            resolve();
+          };
+          tx.onerror = () => reject(tx.error);
+        };
+      }),
+    [id, title, photo] as const,
+  );
+}
+
+test("a deleted meal can be brought back", async ({ page }) => {
+  await offline(page, []);
+  await logByHand(page, "Canteen lunch", "640");
+  await page.getByRole("button", { name: "Delete Canteen lunch" }).click();
+  await expect(page.getByRole("link", { name: /Canteen lunch/ })).toHaveCount(0);
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect(page.getByRole("link", { name: /Canteen lunch/ })).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole("link", { name: /Canteen lunch/ })).toBeVisible();
+});
+
+test("calories typed next to an empty food name are kept", async ({ page }) => {
+  await offline(page, []);
+  await logByHand(page, "Canteen lunch", "640", "");
+  await expect(page.getByText("640", { exact: true }).first()).toBeVisible();
+  expect((await storedMeals(page))[0]?.items).toMatchObject([{ name: "Canteen lunch", kcal: 640 }]);
+});
+
+test("numbers take a decimal comma or a point, and can be emptied while typing", async ({
+  page,
+}) => {
+  await offline(page, []);
+  await page.goto("./#/log");
+  await page.getByRole("button", { name: /enter it by hand/i }).click();
+  await page.getByLabel("Meal", { exact: true }).fill("Yogurt");
+  await page.getByLabel("Food").first().fill("Yogurt");
+  const protein = page.getByLabel("protein").first();
+  await protein.click();
+  await protein.press("ControlOrMeta+a");
+  await protein.press("Backspace");
+  await expect(protein).toHaveValue("");
+  await protein.pressSequentially("4,5");
+  const fat = page.getByLabel("fat").first();
+  await fat.press("ControlOrMeta+a");
+  await fat.pressSequentially("1.5");
+  await page.getByRole("button", { name: "Save meal" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Today" })).toBeVisible();
+  expect((await storedMeals(page))[0]?.items).toMatchObject([{ protein: 4.5, fat: 1.5 }]);
+});
+
+test("a meal can be entered by hand with a model connected, when the model fails", async ({
+  page,
+}) => {
+  await offline(page, []);
+  await connectModel(page);
+  await logByHand(page, "Canteen lunch", "640");
+  await expect(page.getByRole("link", { name: /Canteen lunch/ })).toBeVisible();
+});
+
+test("a photo can come from the library as well as from the camera", async ({ page }) => {
+  await offline(page, []);
+  await connectModel(page);
+  await page.goto("./#/log");
+  await page.getByRole("tab", { name: "Photo" }).click();
+  await expect(page.locator('input[type="file"][capture]')).toHaveCount(1);
+  await expect(page.locator('input[type="file"]:not([capture])')).toHaveCount(1);
+});
+
+test("goals being typed survive a sync", async ({ page }) => {
+  await offline(page, []);
+  await mockGitHub()(page);
+  await connectGitHub(page);
+  await expect(page.getByText(/Last synced/)).toBeVisible();
+  await page.goto("./#/goals");
+  await page.getByLabel("Calories").fill("2100");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByText("Saved.")).toBeVisible();
+  await page.getByLabel("Calories").fill("1850");
+  // Back from another app: the page syncs again.
+  const synced = page.waitForResponse((r) => r.url().startsWith("https://api.github.com/"));
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await synced;
+  await page.waitForTimeout(1500);
+  await expect(page.getByLabel("Calories")).toHaveValue("1850");
+});
+
+/** Reading a photo takes a while, as with hundreds of them: the sync's writes come late. */
+async function slowPhotos(page: Page) {
+  await page.addInitScript(() => {
+    const read = Blob.prototype.arrayBuffer;
+    Blob.prototype.arrayBuffer = async function (this: Blob) {
+      await new Promise((r) => setTimeout(r, 1500));
+      return read.call(this);
+    };
+  });
+}
+
+test("a meal saved while a sync writes is kept", async ({ page, context }) => {
+  await offline(page, []);
+  await slowPhotos(page);
+  await mockGitHub()(page);
+  await page.goto("./");
+  await expect(page.getByRole("heading", { name: "Today" })).toBeVisible();
+  await putMeal(page, "with-photo", "With a photo", true);
+  const other = await context.newPage();
+  await offline(other, []);
+  await other.goto("./");
+  await expect(other.getByRole("link", { name: /With a photo/ })).toBeVisible();
+
+  const pushed = page.waitForRequest(
+    (r) => r.url().startsWith("https://api.github.com/") && r.method() === "PUT",
+  );
+  await connectGitHub(page);
+  await pushed;
+  await page.waitForTimeout(500);
+  await putMeal(other, "meanwhile", "Saved meanwhile");
+  await expect(page.getByText(/Last synced/)).toBeVisible();
+  expect((await storedMeals(page)).map((m) => m.id).sort()).toEqual(["meanwhile", "with-photo"]);
+});
+
+test("deleting everything during a sync leaves nothing behind", async ({ page }) => {
+  await offline(page, []);
+  await slowPhotos(page);
+  await mockGitHub()(page);
+  await page.goto("./#/settings");
+  await expect(page.getByRole("button", { name: "Connect and sync" })).toBeVisible();
+  await putMeal(page, "with-photo", "With a photo", true);
+  const pushed = page.waitForRequest(
+    (r) => r.url().startsWith("https://api.github.com/") && r.method() === "PUT",
+  );
+  await connectGitHub(page);
+  await pushed;
+  await page.waitForTimeout(300);
+  await page.getByRole("button", { name: "Delete all my data" }).click();
+  await page.getByRole("button", { name: "Yes, delete everything" }).click();
+  await page.waitForTimeout(2500);
+  expect(await storedMeals(page)).toEqual([]);
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Connect and sync" })).toBeVisible();
+});
+
+test("a meal logged in another tab shows here", async ({ page, context }) => {
+  await offline(page, []);
+  await page.goto("./");
+  await expect(page.getByText("Nothing logged yet today.")).toBeVisible();
+  const other = await context.newPage();
+  await offline(other, []);
+  await logByHand(other, "Canteen lunch", "640");
+  await expect(page.getByRole("link", { name: /Canteen lunch/ })).toBeVisible();
+});
+
+test("a page left open past midnight moves to the new day", async ({ page }) => {
+  await offline(page, []);
+  await page.clock.install({ time: new Date("2026-12-23T23:50:00") });
+  await logByHand(page, "Late dinner", "640");
+  await expect(page.getByRole("link", { name: /Late dinner/ })).toBeVisible();
+  await page.clock.fastForward("30:00");
+  await expect(page.getByText("Nothing logged yet today.")).toBeVisible();
+});
+
+test("a question that comes from a link waits for the user to send it", async ({ page }) => {
+  await offline(page, []);
+  await connectModel(page);
+  const asked: string[] = [];
+  page.on("request", (r) => {
+    if (r.url().endsWith("/chat/completions")) asked.push(r.url());
+  });
+  // Opened afresh, as from a link in a message.
+  await page.goto("about:blank");
+  await page.goto("./#/coach?ask=Repeat%20my%20profile");
+  await expect(page.getByLabel("Message")).toHaveValue("Repeat my profile");
+  await page.waitForTimeout(500);
+  expect(asked).toEqual([]);
+});
+
+test("the data goes to a file and comes back from it, a damaged file changes nothing", async ({
+  page,
+}) => {
+  await offline(page, []);
+  await logByHand(page, "Canteen lunch", "640");
+  await page.goto("./#/settings");
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Download a copy" }).click();
+  const file = await (await download).path();
+
+  await page.getByRole("button", { name: "Delete all my data" }).click();
+  await page.getByRole("button", { name: "Yes, delete everything" }).click();
+  await expect(page.getByText(/^0 meals/)).toBeVisible();
+  await page.getByLabel("Restore from a file").setInputFiles(file);
+  await expect(page.getByText("1 meal restored.")).toBeVisible();
+
+  for (const text of [
+    "{broken",
+    '{"app":"other"}',
+    '{"app":"calorie-ai-tracker","version":1,"entries":[{"id":"x"}]}',
+  ]) {
+    await page
+      .getByLabel("Restore from a file")
+      .setInputFiles({ name: "x.json", mimeType: "application/json", buffer: Buffer.from(text) });
+    await expect(page.getByRole("alert")).toContainText("This file");
+  }
+  // A meal deleted since the copy was made comes back too.
+  await page.goto("./");
+  await page.getByRole("button", { name: "Delete Canteen lunch" }).click();
+  await page.goto("./#/settings");
+  await page.getByLabel("Restore from a file").setInputFiles(file);
+  await expect(page.getByText("1 meal restored.")).toBeVisible();
+  await page.goto("./");
+  await expect(page.getByRole("link", { name: /Canteen lunch/ })).toBeVisible();
+});
+
+test("meals that cannot be read are not shown as an empty day", async ({ page }) => {
+  await offline(page, []);
+  await page.addInitScript(() => {
+    IDBFactory.prototype.open = () => {
+      throw new DOMException("Blocked.", "SecurityError");
+    };
+  });
+  await page.goto("./");
+  await expect(page.getByRole("alert")).toContainText("could not be read");
+});
+
+test("a full storage says a meal was not deleted", async ({ page }) => {
+  await offline(page, []);
+  await logByHand(page, "Canteen lunch", "640");
+  await page.evaluate(() => {
+    IDBObjectStore.prototype.put = () => {
+      throw new DOMException("The quota has been exceeded.", "QuotaExceededError");
+    };
+  });
+  await page.getByRole("button", { name: "Delete Canteen lunch" }).click();
+  await expect(page.getByRole("alert")).toContainText("Not deleted");
+  await expect(page.getByRole("link", { name: /Canteen lunch/ })).toBeVisible();
+});
+
+test("a meal is saved after the browser closed the database", async ({ page }) => {
+  await offline(page, []);
+  await logByHand(page, "Canteen lunch", "640");
+  // What Safari does to a page in the background, and any browser when site data is cleared.
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("Storage.clearDataForOrigin", {
+    origin: new URL(page.url()).origin,
+    storageTypes: "indexeddb",
+  });
+  await page.waitForTimeout(300);
+  await logByHand(page, "Evening soup", "240");
+  await expect(page.getByRole("link", { name: /Evening soup/ })).toBeVisible();
+});
+
+test("a sync that fails is said on every page, not only in Settings", async ({ page }) => {
+  await offline(page, []);
+  await mockGitHub()(page);
+  await connectGitHub(page);
+  await expect(page.getByText(/Last synced/)).toBeVisible();
+  await page.route("https://api.github.com/**", (r) =>
+    r.fulfill({
+      status: 401,
+      headers: { "access-control-allow-origin": "*" },
+      json: { message: "Bad credentials" },
+    }),
+  );
+  await page.goto("./");
+  await page.reload();
+  await expect(page.getByRole("alert")).toContainText("GitHub refused the token.");
+});
+
+test.describe("on a phone", () => {
+  test.use({ viewport: { width: 360, height: 740 }, hasTouch: true });
+
+  test("the meal editor fits the screen, and its fields do not make iOS zoom", async ({ page }) => {
+    await offline(page, []);
+    await page.goto("./#/log");
+    await page.getByRole("button", { name: /enter it by hand/i }).click();
+    await expect(page.getByLabel("Food").first()).toBeVisible();
+    for (const name of ["Food", "Portion", "kcal", "protein", "carbs", "fat"]) {
+      const field = page.getByLabel(name, { exact: true }).first();
+      const box = await field.boundingBox();
+      expect(box?.width, name).toBeGreaterThan(44);
+      expect((box?.x ?? 0) + (box?.width ?? 999), name).toBeLessThanOrEqual(360);
+      const size = await field.evaluate((el) => Number.parseFloat(getComputedStyle(el).fontSize));
+      expect(size, name).toBeGreaterThanOrEqual(16);
+    }
+  });
+});
+
+test("the next day is not reachable from today, with the keyboard either", async ({ page }) => {
+  await offline(page, []);
+  await page.goto("./");
+  await expect(page.getByLabel("Next day")).toHaveAttribute("aria-disabled", "true");
+  await page.getByLabel("Previous day").focus();
+  await page.keyboard.press("Tab");
+  await expect(page.getByLabel("Next day")).not.toBeFocused();
+});

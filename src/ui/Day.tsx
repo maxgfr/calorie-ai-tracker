@@ -1,6 +1,6 @@
 /** One day: the calorie ring, macros, and the meals logged. */
 import { useEffect, useMemo, useState } from "react";
-import { addDays, dayKey, relativeDay } from "../data/dates";
+import { addDays, relativeDay } from "../data/dates";
 import { type Entry, MEAL_TYPES } from "../data/model";
 import { dayTotals, entryTotals, streak } from "../data/stats";
 import { Button, Icon, MacroBars, MacroLine, PageTitle, Ring } from "./kit";
@@ -28,7 +28,9 @@ function MealRow({ entry, onDelete }: { entry: Entry; onDelete: () => void }) {
         href={href({ name: "edit", id: entry.id })}
         className="min-w-0 flex-1 rounded-lg focus-visible:outline-2 focus-visible:outline-brand-500"
       >
-        <div className="truncate font-medium">{entry.title}</div>
+        <div className="truncate font-medium" dir="auto">
+          {entry.title}
+        </div>
         <div className="truncate text-xs text-stone-500 dark:text-stone-400">
           {entry.items.map((i) => i.name).join(", ")}
         </div>
@@ -36,12 +38,12 @@ function MealRow({ entry, onDelete }: { entry: Entry; onDelete: () => void }) {
       </a>
       <div className="num shrink-0 text-right font-semibold">
         {Math.round(t.kcal)}
-        <span className="ml-0.5 text-xs font-normal text-stone-500">kcal</span>
+        <span className="ml-0.5 text-xs font-normal text-stone-500 dark:text-stone-400">kcal</span>
       </div>
       <button
         type="button"
         onClick={onDelete}
-        className="rounded-lg p-2 text-stone-400 transition hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950"
+        className="rounded-lg p-3 text-stone-500 dark:text-stone-400 transition hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950"
         aria-label={`Delete ${entry.title}`}
       >
         <Icon name="trash" className="size-4" />
@@ -51,8 +53,7 @@ function MealRow({ entry, onDelete }: { entry: Entry; onDelete: () => void }) {
 }
 
 export function Day({ date }: { date?: string | undefined }) {
-  const { entries, goals, removeEntry } = useApp();
-  const today = dayKey();
+  const { entries, goals, today, removeEntry } = useApp();
   const day = date ?? today;
   const mine = useMemo(() => entries.filter((e) => e.date === day), [entries, day]);
   const totals = useMemo(() => dayTotals(entries, day), [entries, day]);
@@ -85,7 +86,8 @@ export function Day({ date }: { date?: string | undefined }) {
           ) : null}
           <a
             className={`rounded-lg p-2 hover:bg-stone-200 dark:hover:bg-stone-800 ${day >= today ? "pointer-events-none opacity-30" : ""}`}
-            href={href({ name: "day", date: addDays(day, 1) })}
+            {...(day >= today ? {} : { href: href({ name: "day", date: addDays(day, 1) }) })}
+            role="link"
             aria-label="Next day"
             aria-disabled={day >= today}
           >
@@ -141,7 +143,9 @@ export function Day({ date }: { date?: string | undefined }) {
                   <h2 className="text-sm font-semibold tracking-wide text-stone-500 uppercase dark:text-stone-400">
                     {MEAL_LABELS[type]}
                   </h2>
-                  <span className="num text-sm text-stone-500">{Math.round(kcal)} kcal</span>
+                  <span className="num text-sm text-stone-500 dark:text-stone-400">
+                    {Math.round(kcal)} kcal
+                  </span>
                 </div>
                 <ul className="divide-y divide-stone-100 dark:divide-stone-800">
                   {list.map((e) => (

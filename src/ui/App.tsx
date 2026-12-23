@@ -4,7 +4,7 @@ import { Coach } from "./Coach";
 import { Day } from "./Day";
 import { Edit } from "./Edit";
 import { Goals } from "./Goals";
-import { Icon, type IconName, Spinner } from "./kit";
+import { Button, Icon, type IconName, Notice, Spinner } from "./kit";
 import { Log } from "./Log";
 import { href, type Route, useRoute } from "./router";
 import { Settings } from "./Settings";
@@ -38,12 +38,64 @@ function View({ route }: { route: Route }) {
   }
 }
 
+/** What the user must know wherever they are: data that cannot be read, a sync that fails. */
+function Alerts({ route }: { route: Route }) {
+  const { unreadable, sync } = useApp();
+  if (unreadable) {
+    return (
+      <div className="mb-4">
+        <Notice tone="error">
+          Your meals could not be read: this browser blocks or lost access to this site's storage.
+          Allow it, or close the other tabs of this app, then reload the page.
+        </Notice>
+      </div>
+    );
+  }
+  // Settings shows it next to the sync itself.
+  if (!sync.error || route.name === "settings") return null;
+  return (
+    <div className="mb-4">
+      <Notice tone="error">
+        Not synced with GitHub: {sync.error}{" "}
+        <a className="font-medium underline underline-offset-2" href={href({ name: "settings" })}>
+          Open settings
+        </a>
+      </Notice>
+    </div>
+  );
+}
+
+/** A deleted meal, for a few seconds: one tap brings it back. */
+function RemovedMeal() {
+  const { removed, undoRemove, dismissRemoved } = useApp();
+  if (!removed) return null;
+  const { entry, error } = removed;
+  return (
+    <div
+      role={error ? "alert" : "status"}
+      className="fixed inset-x-4 bottom-[calc(6rem+env(safe-area-inset-bottom))] z-30 mx-auto flex max-w-md items-center gap-2 rounded-2xl border border-stone-300 bg-white py-2 pr-2 pl-4 text-sm shadow-lg sm:bottom-6 dark:border-stone-700 dark:bg-stone-900"
+    >
+      <span className="min-w-0 flex-1 truncate">
+        {error ? <span className="whitespace-normal">{error}</span> : `Deleted “${entry.title}”`}
+      </span>
+      {error ? null : (
+        <Button variant="secondary" onClick={() => void undoRemove()}>
+          Undo
+        </Button>
+      )}
+      <Button variant="ghost" className="px-2" aria-label="Close" onClick={dismissRemoved}>
+        <Icon name="close" className="size-4" />
+      </Button>
+    </div>
+  );
+}
+
 export function App() {
   const route = useRoute();
   const { ready, settings } = useApp();
 
   return (
-    <div className="min-h-dvh pb-24 sm:pb-8">
+    <div className="min-h-dvh pb-[calc(6rem+env(safe-area-inset-bottom))] sm:pb-8">
       <header className="sticky top-0 z-20 border-b border-stone-200/70 bg-stone-50/85 backdrop-blur dark:border-stone-800/70 dark:bg-stone-950/85">
         <div className="mx-auto flex h-14 max-w-3xl items-center gap-4 px-4">
           <a
@@ -83,6 +135,7 @@ export function App() {
       </header>
 
       <main className="mx-auto max-w-3xl px-4 pt-6">
+        <Alerts route={route} />
         {ready ? (
           <View route={route} />
         ) : (
@@ -91,6 +144,7 @@ export function App() {
           </div>
         )}
       </main>
+      <RemovedMeal />
 
       <nav
         className="fixed inset-x-0 bottom-0 z-20 border-t border-stone-200 bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur sm:hidden dark:border-stone-800 dark:bg-stone-950/95"
@@ -105,7 +159,7 @@ export function App() {
                 key={n.label}
                 href={href(n.route)}
                 aria-current={active ? "page" : undefined}
-                className={`flex flex-col items-center gap-0.5 py-2 text-[11px] font-medium ${active ? "text-brand-700 dark:text-brand-400" : "text-stone-500"}`}
+                className={`flex flex-col items-center gap-0.5 py-2 text-[11px] font-medium ${active ? "text-brand-700 dark:text-brand-400" : "text-stone-500 dark:text-stone-400"}`}
               >
                 {log ? (
                   <span className="-mt-5 grid size-12 place-items-center rounded-full bg-brand-700 text-white shadow-lg ring-4 ring-white dark:bg-brand-500 dark:text-stone-950 dark:ring-stone-950">

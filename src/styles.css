@@ -11,9 +11,18 @@
   --color-brand-700: #0f766e;
   --color-brand-800: #115e59;
   --color-brand-900: #134e4a;
-  --color-protein: #e11d48;
-  --color-carbs: #d97706;
-  --color-fat: #0284c7;
+  --color-protein: #be123c;
+  --color-carbs: #b45309;
+  --color-fat: #0369a1;
+}
+
+/* Used as text too: light enough to read on the dark cards. */
+@media (prefers-color-scheme: dark) {
+  :root {
+    --color-protein: #fb7185;
+    --color-carbs: #f59e0b;
+    --color-fat: #38bdf8;
+  }
 }
 
 html {
@@ -26,7 +35,14 @@ body {
 
 /* Inputs share one look. */
 .input {
-  @apply w-full rounded-xl border border-stone-300 bg-white px-3 py-2 text-sm outline-none transition placeholder:text-stone-400 focus:border-brand-500 focus:ring-2 focus:ring-brand-500/25 dark:border-stone-700 dark:bg-stone-900 dark:placeholder:text-stone-500;
+  @apply w-full rounded-xl border border-stone-300 bg-white px-3 py-2 text-base outline-none transition placeholder:text-stone-500 focus:border-brand-500 focus:ring-2 focus:ring-brand-500/25 dark:border-stone-700 dark:bg-stone-900 dark:placeholder:text-stone-400 sm:text-sm;
+}
+
+/* iOS zooms the page into any field below 16px. */
+@media (pointer: coarse) {
+  .input {
+    font-size: 1rem;
+  }
 }
 
 .label {
@@ -42,7 +58,7 @@ body {
 }
 
 .chip[aria-pressed="true"] {
-  @apply border-brand-600 bg-brand-600 text-white dark:border-brand-500 dark:bg-brand-500 dark:text-stone-950;
+  @apply border-brand-700 bg-brand-700 text-white dark:border-brand-500 dark:bg-brand-500 dark:text-stone-950;
 }
 
 /* The coach's answers, rendered from Markdown. */
@@ -144,6 +160,12 @@ body {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+  }
+
   .recording::before {
     animation: none;
   }

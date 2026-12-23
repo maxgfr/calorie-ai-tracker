@@ -4,8 +4,9 @@ import { useLlmSettings } from "llm-connect/react";
 import { useEffect, useState } from "react";
 import { llm } from "../ai/settings";
 import { voiceLabel, voiceRoute } from "../ai/voice";
-import { STORED_FOR_PAGE } from "../data/db";
-import { SYNC_FILE, validRepo } from "../data/sync";
+import { dayKey } from "../data/dates";
+import { exportSnapshot, NOT_STORED, STORED_FOR_PAGE } from "../data/db";
+import { SYNC_FILE, SyncError, validRepo } from "../data/sync";
 import { Button, Notice, PageTitle } from "./kit";
 import { useApp } from "./state";
 
@@ -20,9 +21,10 @@ const TEST_REASONS: Record<string, string> = {
 
 export function Settings() {
   const state = useLlmSettings(llm);
-  const { settings, entries, resetAll } = useApp();
+  const { settings, entries, resetAll, restore } = useApp();
   const [saved, setSaved] = useState<string | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
+  const [copy, setCopy] = useState<{ text: string; failed?: boolean } | null>(null);
   const d = state.draft;
 
   useEffect(() => {
@@ -42,6 +44,35 @@ export function Settings() {
             ? "Plain http is only allowed to localhost."
             : "This endpoint URL is not valid.",
     );
+  }
+
+  async function downloadCopy() {
+    try {
+      const data = `${JSON.stringify(await exportSnapshot(), null, 1)}\n`;
+      const url = URL.createObjectURL(new Blob([data], { type: "application/json" }));
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `calorie-ai-tracker-${dayKey()}.json`;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 60_000);
+      setCopy(null);
+    } catch {
+      setCopy({ text: "Your data could not be read.", failed: true });
+    }
+  }
+
+  async function restoreFrom(input: HTMLInputElement) {
+    const file = input.files?.[0];
+    if (!file) return;
+    try {
+      const count = await restore(await file.text());
+      setCopy({ text: `${count} ${count === 1 ? "meal" : "meals"} restored.` });
+    } catch (err) {
+      const text = err instanceof SyncError ? err.message : NOT_STORED;
+      setCopy({ text, failed: true });
+    } finally {
+      input.value = "";
+    }
   }
 
   const models = state.models.slice(0, 200);
@@ -68,7 +99,7 @@ export function Settings() {
                 role="tab"
                 aria-selected={d.custom === custom}
                 onClick={() => llm.toggleCustom(custom)}
-                className={`rounded-lg px-3 py-1 font-medium ${d.custom === custom ? "bg-white shadow-sm dark:bg-stone-950" : "text-stone-500"}`}
+                className={`rounded-lg px-3 py-1 font-medium ${d.custom === custom ? "bg-white shadow-sm dark:bg-stone-950" : "text-stone-600 dark:text-stone-400"}`}
               >
                 {custom ? "Local / custom" : "Provider"}
               </button>
@@ -189,7 +220,9 @@ export function Settings() {
                   </button>
                 ))}
                 {models.length === 0 ? (
-                  <p className="px-3 py-2 text-sm text-stone-500">No model matches.</p>
+                  <p className="px-3 py-2 text-sm text-stone-500 dark:text-stone-400">
+                    No model matches.
+                  </p>
                 ) : null}
               </div>
             </div>
@@ -272,7 +305,7 @@ export function Settings() {
           )
         ) : null}
         {settings ? (
-          <p className="text-xs text-stone-500">
+          <p className="text-xs text-stone-500 dark:text-stone-400">
             Photos and voice go to your model. Voice: {voiceLabel(voiceRoute(settings))}
           </p>
         ) : null}
@@ -283,11 +316,26 @@ export function Settings() {
       <section className="card mt-4 grid gap-3">
         <h2 className="font-semibold">Your data</h2>
         <p className="text-sm text-stone-600 dark:text-stone-300">
-          {entries.length} meals, your profile, goals and the coach conversation are stored in this
-          browser (IndexedDB), and in your GitHub repository when sync is on. Photos are sent to
-          your model to be estimated, then kept as small thumbnails. Deleting here leaves the GitHub
-          copy as it is.
+          {entries.length} {entries.length === 1 ? "meal" : "meals"}, your profile, goals and the
+          coach conversation are stored in this browser (IndexedDB), and in your GitHub repository
+          when sync is on. Photos are sent to your model to be estimated, then kept as small
+          thumbnails. Deleting here leaves the GitHub copy as it is.
         </p>
+        <div className="flex flex-wrap gap-2">
+          <Button variant="secondary" onClick={() => void downloadCopy()}>
+            Download a copy
+          </Button>
+          <label className="inline-flex cursor-pointer items-center justify-center rounded-xl border border-stone-300 bg-white px-4 py-2 text-sm font-semibold text-stone-800 transition focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-brand-500 hover:bg-stone-100 dark:border-stone-700 dark:bg-stone-900 dark:text-stone-100 dark:hover:bg-stone-800">
+            Restore from a file
+            <input
+              type="file"
+              accept=".json,application/json"
+              className="sr-only"
+              onChange={(e) => void restoreFrom(e.currentTarget)}
+            />
+          </label>
+        </div>
+        {copy ? <Notice tone={copy.failed ? "error" : "info"}>{copy.text}</Notice> : null}
         <div className="flex flex-wrap gap-2">
           {confirmReset ? (
             <>
@@ -309,7 +357,7 @@ export function Settings() {
         </div>
       </section>
 
-      <p className="mt-6 text-center text-xs text-stone-400">
+      <p className="mt-6 text-center text-xs text-stone-500 dark:text-stone-400">
         Open source ·{" "}
         <a
           className="underline"

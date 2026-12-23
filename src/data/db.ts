@@ -10,11 +10,14 @@ import {
   type Profile,
 } from "./model";
 import {
+  emptySnapshot,
   fromBase64,
   merge,
+  parseSnapshot,
   type Snapshot,
   type SyncConfig,
   type SyncedEntry,
+  stamp,
   toBase64,
 } from "./sync";
 
@@ -63,6 +66,8 @@ const TOKEN = "github-token";
 export const NOT_STORED = "Not saved: this site's storage in your browser is full or blocked.";
 export const STORED_FOR_PAGE =
   "This site's storage in your browser is full or blocked: kept for this page only, gone after a reload.";
+export const NOT_DELETED =
+  "Not deleted: this site's storage in your browser is full or blocked. Try again once there is room.";
 const SETTINGS_KEY = "me";
 
 let db: Promise<IDBPDatabase<Schema>> | null = null;
@@ -80,8 +85,33 @@ function open(): Promise<IDBPDatabase<Schema>> {
         d.createObjectStore("meta");
       }
     },
+    // The browser closed the database under the page (Safari in the background, site data
+    // cleared): the next call opens it again, instead of failing until a reload.
+    terminated() {
+      db = null;
+    },
+  });
+  // A database that did not open is tried again on the next call.
+  db.catch(() => {
+    db = null;
   });
   return db;
+}
+
+/** What a tab tells the others: the data changed, or all of it was deleted. */
+export type TabMessage = "changed" | "cleared";
+
+const tabs = "BroadcastChannel" in globalThis ? new BroadcastChannel(DB_NAME) : null;
+
+function tellTabs(message: TabMessage): void {
+  tabs?.postMessage(message);
+}
+
+/** Called after each change another tab of this browser makes. */
+export function onOtherTab(listener: (message: TabMessage) => void): () => void {
+  const on = (e: MessageEvent<TabMessage>) => listener(e.data);
+  tabs?.addEventListener("message", on);
+  return () => tabs?.removeEventListener("message", on);
 }
 
 const listeners = new Set<() => void>();
@@ -93,6 +123,7 @@ export function onChange(listener: () => void): () => void {
 }
 
 function changed(): void {
+  tellTabs("changed");
   for (const l of listeners) l();
 }
 
@@ -155,6 +186,7 @@ export async function clearAll(): Promise<void> {
     ...(["entries", "settings", "chat", "deleted", "meta"] as const).map((s) => d.clear(s)),
     secrets.destroy(),
   ]);
+  tellTabs("cleared");
 }
 
 async function photoToUrl(photo: Blob): Promise<string> {
@@ -163,10 +195,14 @@ async function photoToUrl(photo: Blob): Promise<string> {
 }
 
 function urlToPhoto(url: string): Blob | undefined {
-  const match = /^data:([^;,]*);base64,(.*)$/s.exec(url);
-  return match
-    ? new Blob([fromBase64(match[2] ?? "")], { type: match[1] ?? "image/jpeg" })
-    : undefined;
+  const match = /^data:(image\/[^;,]*);base64,(.*)$/s.exec(url);
+  if (!match) return undefined;
+  try {
+    return new Blob([fromBase64(match[2] ?? "")], { type: match[1] ?? "image/jpeg" });
+  } catch {
+    // Damaged base64: the meal is kept without its photo.
+    return undefined;
+  }
 }
 
 /** Everything, in the form the sync file takes. */
@@ -197,27 +233,84 @@ export async function exportSnapshot(): Promise<Snapshot> {
 }
 
 /**
- * Keeps synced data: merged once more with what is here now, so a meal saved
- * while the sync ran is not lost. Resolves with what was written.
+ * Keeps synced data, by the rules of `merge`. What is here is read again and
+ * written in one transaction, and only what differs is touched: a meal saved or
+ * edited while the sync ran, here or in another tab, is not lost.
  */
-export async function applySnapshot(snapshot: Snapshot): Promise<Snapshot> {
-  const result = merge(await exportSnapshot(), snapshot);
+export async function applySnapshot(snapshot: Snapshot): Promise<void> {
   const stores = ["entries", "settings", "chat", "deleted", "meta"] as const;
   const tx = (await open()).transaction(stores, "readwrite");
   const entries = tx.objectStore("entries");
   const chat = tx.objectStore("chat");
   const deleted = tx.objectStore("deleted");
-  const writes: Promise<unknown>[] = [entries.clear(), chat.clear(), deleted.clear()];
-  for (const { photo, ...e } of result.entries) {
+  const [list, deletedIds, deletedTimes, settings, messages, cleared] = await Promise.all([
+    entries.getAll(),
+    deleted.getAllKeys(),
+    deleted.getAll(),
+    tx.objectStore("settings").get(SETTINGS_KEY),
+    chat.getAll(),
+    tx.objectStore("meta").get("chat-cleared"),
+  ]);
+  const here: Snapshot = {
+    ...emptySnapshot(),
+    // The photos stay out of it: they only follow their meal.
+    entries: list.map(({ photo: _, ...e }) => e),
+    deleted: Object.fromEntries(deletedIds.map((id, i) => [id, deletedTimes[i] ?? 0])),
+    settings: settings ? { ...settings, updated: settings.updated ?? 0 } : null,
+    chat: messages,
+    chatCleared: typeof cleared === "number" ? cleared : 0,
+  };
+  const result = merge(here, snapshot);
+
+  const writes: Promise<unknown>[] = [];
+  const before = new Map(here.entries.map((e) => [e.id, e]));
+  for (const entry of result.entries) {
+    const mine = before.get(entry.id);
+    before.delete(entry.id);
+    if (mine === entry) continue;
+    const { photo, ...e } = entry;
     const blob = photo ? urlToPhoto(photo) : undefined;
     writes.push(entries.put(blob ? { ...e, photo: blob } : e));
   }
-  for (const m of result.chat) writes.push(chat.put(m));
-  for (const [id, time] of Object.entries(result.deleted)) writes.push(deleted.put(time, id));
-  if (result.settings) writes.push(tx.objectStore("settings").put(result.settings, SETTINGS_KEY));
-  writes.push(tx.objectStore("meta").put(result.chatCleared, "chat-cleared"));
+  for (const id of before.keys()) writes.push(entries.delete(id));
+  for (const [id, time] of Object.entries(result.deleted)) {
+    if (here.deleted[id] !== time) writes.push(deleted.put(time, id));
+  }
+  const kept = new Set(result.chat.map((m) => m.id));
+  const known = new Set(here.chat.map((m) => m.id));
+  for (const m of result.chat) if (!known.has(m.id)) writes.push(chat.put(m));
+  for (const id of known) if (!kept.has(id)) writes.push(chat.delete(id));
+  if (result.settings && result.settings !== here.settings) {
+    writes.push(tx.objectStore("settings").put(result.settings, SETTINGS_KEY));
+  }
+  if (result.chatCleared !== here.chatCleared) {
+    writes.push(tx.objectStore("meta").put(result.chatCleared, "chat-cleared"));
+  }
   await Promise.all([...writes, tx.done]);
-  return result;
+  if (writes.length > 0) tellTabs("changed");
+}
+
+/**
+ * Adds back what a downloaded copy holds, and resolves with the number of meals
+ * that were missing here. Nothing is removed, a newer edit made here stays, and
+ * a meal deleted since the copy was made comes back.
+ */
+export async function restoreCopy(text: string): Promise<number> {
+  const copy = parseSnapshot(text, "This file");
+  const here = await exportSnapshot();
+  const known = new Set(here.entries.map((e) => e.id));
+  const missing = copy.entries.filter((e) => !known.has(e.id));
+  const now = Date.now();
+  await applySnapshot({
+    ...copy,
+    entries: copy.entries.map((e) =>
+      (here.deleted[e.id] ?? -1) >= stamp(e) ? { ...e, updated: now } : e,
+    ),
+    deleted: {},
+    chatCleared: 0,
+  });
+  changed();
+  return missing.length;
 }
 
 export interface SyncState {

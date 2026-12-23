@@ -1,9 +1,9 @@
 /** The week: calories per day against the goal, averages, streak. */
 import { useMemo } from "react";
-import { addDays, dayKey, formatDay, parseDay, weekStart } from "../data/dates";
+import { addDays, formatDay, parseDay, weekStart } from "../data/dates";
 import { streak, weekSummary } from "../data/stats";
 import { Button, Icon, MacroLine, PageTitle } from "./kit";
-import { go, href } from "./router";
+import { askCoach, href } from "./router";
 import { useApp } from "./state";
 
 function Tile({ label, value, hint }: { label: string; value: string; hint?: string }) {
@@ -17,15 +17,14 @@ function Tile({ label, value, hint }: { label: string; value: string; hint?: str
 }
 
 export function Week({ date }: { date?: string | undefined }) {
-  const { entries, goals } = useApp();
-  const today = dayKey();
+  const { entries, goals, today } = useApp();
   const start = weekStart(date ?? today);
   const week = useMemo(() => weekSummary(entries, start, goals), [entries, start, goals]);
   const thisWeek = start === weekStart(today);
   const end = addDays(start, 6);
   const range = `${parseDay(start).toLocaleDateString(undefined, { day: "numeric", month: "short" })} – ${parseDay(end).toLocaleDateString(undefined, { day: "numeric", month: "short" })}`;
 
-  const max = Math.max(goals.kcal * 1.3, ...week.days.map((d) => d.kcal));
+  const max = Math.max(1, goals.kcal * 1.3, ...week.days.map((d) => d.kcal));
   const pct = (kcal: number) => (kcal / max) * 100;
   const diff = Math.round(week.average.kcal - goals.kcal);
 
@@ -47,7 +46,8 @@ export function Week({ date }: { date?: string | undefined }) {
           ) : null}
           <a
             className={`rounded-lg p-2 hover:bg-stone-200 dark:hover:bg-stone-800 ${thisWeek ? "pointer-events-none opacity-30" : ""}`}
-            href={href({ name: "week", date: addDays(start, 7) })}
+            {...(thisWeek ? {} : { href: href({ name: "week", date: addDays(start, 7) }) })}
+            role="link"
             aria-label="Next week"
             aria-disabled={thisWeek}
           >
@@ -73,7 +73,7 @@ export function Week({ date }: { date?: string | undefined }) {
             className="absolute inset-x-0 border-t-2 border-dashed border-stone-300 dark:border-stone-600"
             style={{ bottom: `${pct(goals.kcal)}%` }}
           >
-            <span className="absolute right-0 bottom-1 text-xs text-stone-500">
+            <span className="absolute right-0 bottom-1 text-xs text-stone-500 dark:text-stone-400">
               goal {goals.kcal}
             </span>
           </div>
@@ -90,6 +90,7 @@ export function Week({ date }: { date?: string | undefined }) {
                   key={d.date}
                   href={href({ name: "day", date: d.date })}
                   title={`${formatDay(d.date)}: ${Math.round(d.kcal)} kcal`}
+                  aria-label={`${formatDay(d.date)}: ${Math.round(d.kcal)} kcal`}
                   className="flex h-full flex-col items-center justify-end"
                 >
                   {d.meals > 0 ? (
@@ -139,12 +140,17 @@ export function Week({ date }: { date?: string | undefined }) {
                   {d.meals > 0 ? (
                     <MacroLine n={d} />
                   ) : (
-                    <span className="text-xs text-stone-400">Nothing logged</span>
+                    <span className="text-xs text-stone-500 dark:text-stone-400">
+                      Nothing logged
+                    </span>
                   )}
                 </div>
                 <div className="num text-right">
                   <span className="font-semibold">{Math.round(d.kcal)}</span>
-                  <span className="text-xs text-stone-500"> / {goals.kcal}</span>
+                  <span className="text-xs text-stone-500 dark:text-stone-400">
+                    {" "}
+                    / {goals.kcal}
+                  </span>
                 </div>
               </a>
             </li>
@@ -158,10 +164,7 @@ export function Week({ date }: { date?: string | undefined }) {
           icon="spark"
           disabled={week.logged === 0}
           onClick={() =>
-            go({
-              name: "coach",
-              ask: "Review my week: what went well, what should I change next week?",
-            })
+            askCoach("Review my week: what went well, what should I change next week?")
           }
         >
           Ask the coach about this week

@@ -65,9 +65,9 @@ export function Edit({ id }: { id: string }) {
           variant="danger"
           icon="trash"
           onClick={() => {
-            void removeEntry(entry.id).then(() =>
-              go({ name: "day", date: entry.date }, { replace: true }),
-            );
+            void removeEntry(entry.id).then((gone) => {
+              if (gone) go({ name: "day", date: entry.date }, { replace: true });
+            });
           }}
         >
           Delete

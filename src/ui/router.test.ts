@@ -21,4 +21,10 @@ describe("router", () => {
     expect(parseRoute("#/nope/zzz")).toEqual({ name: "day" });
     expect(parseRoute("#/day/not-a-date")).toEqual({ name: "day" });
   });
+
+  test("a date that does not exist is left out: a meal logged on it would never show", () => {
+    expect(parseRoute("#/log/2026-02-31")).toEqual({ name: "log" });
+    expect(parseRoute("#/day/2026-13-45")).toEqual({ name: "day" });
+    expect(parseRoute("#/log/2028-02-29")).toEqual({ name: "log", date: "2028-02-29" });
+  });
 });

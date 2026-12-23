@@ -1,5 +1,6 @@
 /** Hash routes, so the app works from any folder of GitHub Pages. */
 import { useEffect, useState } from "react";
+import { dayKey, parseDay } from "../data/dates";
 
 export type Route =
   | { name: "day"; date?: string }
@@ -12,10 +13,13 @@ export type Route =
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
+/** A day of the calendar: a meal logged on 31 February would never show. */
+const isDay = (key: string) => DATE.test(key) && dayKey(parseDay(key)) === key;
+
 export function parseRoute(hash: string): Route {
   const [path = "", query = ""] = hash.replace(/^#\/?/, "").split("?");
   const [name, arg] = path.split("/");
-  const date = arg && DATE.test(arg) ? arg : undefined;
+  const date = arg && isDay(arg) ? arg : undefined;
   switch (name) {
     case "log":
       return date ? { name: "log", date } : { name: "log" };
@@ -60,6 +64,24 @@ export function href(route: Route): string {
 export function go(route: Route, { replace = false } = {}): void {
   if (replace) location.replace(href(route));
   else location.hash = href(route);
+}
+
+let ownQuestion: string | null = null;
+
+/** Opens the coach and asks it this right away. */
+export function askCoach(ask: string): void {
+  ownQuestion = ask;
+  go({ name: "coach", ask });
+}
+
+/**
+ * Whether the app itself asked this. A question in a link someone sent only fills
+ * the message box: it would go out with the user's data, on the user's key.
+ */
+export function isOwnQuestion(ask: string): boolean {
+  const own = ownQuestion === ask;
+  ownQuestion = null;
+  return own;
 }
 
 export function useRoute(): Route {

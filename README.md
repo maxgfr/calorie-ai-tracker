@@ -39,8 +39,9 @@ week, and the coach. Recorded on the live site with Claude Haiku 5.5, answers in
    (Claude, GPT on OpenAI, Gemini), a meal that names a brand, a packaged product or a
    restaurant dish is looked up on the web first (at most 3 searches), and the estimate uses
    the official nutrition facts found; generic foods go straight to the food tables.
+   No model at hand, or one that does not answer? Enter the meal by hand.
 3. **Today**: a calorie ring against your goal, macro bars, the meals by type. Browse past days
-   and log for any of them.
+   and log for any of them. A deleted meal can be brought back for a few seconds.
 4. **Week**: calories per day against the goal line, daily average, days on target (±10%), days
    logged, logging streak. Go back week by week.
 5. **Goals**: your profile (sex, age, height, weight, activity, objective, free notes) gives a
@@ -62,7 +63,8 @@ week, and the coach. Recorded on the live site with Claude Haiku 5.5, answers in
 ## Privacy
 
 - Meals, photos (as small thumbnails), profile, goals and the coach conversation live in
-  IndexedDB, in your browser. One button deletes them all from this device.
+  IndexedDB, in your browser. Download a copy of them as a file and restore it, here or on
+  another device; one button deletes them all from this device.
 - The API key is encrypted at rest with PQBox under a device key in IndexedDB (llm-connect's
   `secureStorage`), and kept for the tab only unless you choose to remember it. The GitHub token
   is encrypted the same way (llm-connect's `sealedStore`).
