@@ -60,7 +60,8 @@ export function Coach({
   const context = useMemo(() => {
     const start = weekStart(today);
     const week = weekSummary(entries, start, goals);
-    const inWeek = entries.filter((e) => e.date >= start);
+    const during = (first: string) =>
+      entries.filter((e) => e.date >= first && e.date <= addDays(first, 6));
     const other = asked ? weekStart(asked) : start;
     const about =
       other === start
@@ -68,7 +69,7 @@ export function Coach({
         : {
             about: {
               week: weekSummary(entries, other, goals),
-              entries: entries.filter((e) => e.date >= other && e.date <= addDays(other, 6)),
+              entries: during(other),
             },
           };
     return {
@@ -76,7 +77,7 @@ export function Coach({
       goals,
       week,
       today,
-      entries: inWeek,
+      entries: during(start),
       streak: streak(entries, today),
       ...about,
     };

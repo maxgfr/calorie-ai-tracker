@@ -1355,3 +1355,25 @@ test("a microphone allowed after leaving the page does not listen", async ({ pag
   await expect(page.getByRole("heading", { name: "This week" })).toBeVisible();
   await expect.poll(listening).toEqual([false]);
 });
+
+test("asked about this week, the coach does not get a meal planned for a later one", async ({
+  page,
+}) => {
+  await offline(page, []);
+  await streamingCoach(page, "A steady week.");
+  await connectModel(page);
+  await putMeal(page, "now", "Rice of today");
+  await putMeal(page, "later", "Stew of next week", false, daysAgo(-7));
+  await page.reload();
+  const sent: string[] = [];
+  page.on("request", (r) => {
+    if (r.method() === "POST" && r.url().endsWith("/chat/completions")) {
+      sent.push(r.postData() ?? "");
+    }
+  });
+  await page.goto("./#/coach");
+  await askTheCoach(page, "How did I do this week?", 1);
+  expect(sent).toHaveLength(1);
+  expect(sent[0]).toContain("Rice of today");
+  expect(sent[0]).not.toContain("Stew of next week");
+});
