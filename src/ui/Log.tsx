@@ -1,5 +1,5 @@
 /** Log a meal by text, photo or voice: the AI estimates it, you check it, it is saved. */
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { AiError } from "../ai/call";
 import { preparePhoto } from "../ai/image";
 import { analyzeMeal, type MealInput, type ModelImage } from "../ai/meal";
@@ -32,16 +32,27 @@ function useRecorder() {
   const rec = useRef<MediaRecorder | null>(null);
   const chunks = useRef<Blob[]>([]);
   const done = useRef<((b: Blob) => void) | null>(null);
+  /** Goes up when a recording is dropped, also one the browser still asks to allow. */
+  const dropped = useRef(0);
 
-  useEffect(
-    () => () => {
-      for (const t of rec.current?.stream.getTracks() ?? []) t.stop();
-    },
-    [],
-  );
+  /** Stops listening and forgets what was said. */
+  const drop = useCallback(() => {
+    dropped.current++;
+    done.current = null;
+    for (const t of rec.current?.stream.getTracks() ?? []) t.stop();
+    rec.current = null;
+    setRecording(false);
+  }, []);
+
+  useEffect(() => drop, [drop]);
 
   async function start() {
+    const before = dropped.current;
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    if (dropped.current !== before) {
+      for (const t of stream.getTracks()) t.stop();
+      return;
+    }
     const r = new MediaRecorder(stream);
     chunks.current = [];
     r.ondataavailable = (e) => e.data.size && chunks.current.push(e.data);
@@ -62,7 +73,7 @@ function useRecorder() {
     });
   }
 
-  return { recording, start, stop };
+  return { recording, start, stop, drop };
 }
 
 export function Log({ date }: { date?: string | undefined }) {
@@ -82,6 +93,13 @@ export function Log({ date }: { date?: string | undefined }) {
   const camera = useRef<HTMLInputElement>(null);
   const library = useRef<HTMLInputElement>(null);
   const day = date ?? today;
+  const { drop } = recorder;
+
+  // The microphone listens only while its button is there to stop it.
+  const atVoice = mode === "voice" && !draft;
+  useEffect(() => {
+    if (!atVoice) drop();
+  }, [atVoice, drop]);
 
   useEffect(() => () => (photo ? URL.revokeObjectURL(photo.url) : undefined), [photo]);
 

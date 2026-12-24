@@ -1293,3 +1293,65 @@ test("Settings say that the coach sends the profile, the meals and the conversat
   await expect(said).toContainText("your profile with its notes and your goals");
   await expect(said).toContainText("your meals of the week and the conversation");
 });
+
+/** Keeps the microphones the page opens, to tell whether one still listens. */
+async function watchMicrophones(page: Page, delay = 0) {
+  await page.addInitScript((wait) => {
+    const streams: MediaStream[] = [];
+    Object.assign(globalThis, { __streams: streams });
+    const open = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+    navigator.mediaDevices.getUserMedia = async (constraints) => {
+      await new Promise((r) => setTimeout(r, wait));
+      const stream = await open(constraints);
+      streams.push(stream);
+      return stream;
+    };
+  }, delay);
+  return () =>
+    page.evaluate(() =>
+      (globalThis as unknown as { __streams: MediaStream[] }).__streams.map((s) =>
+        s.getTracks().some((t) => t.readyState === "live"),
+      ),
+    );
+}
+
+/** A provider that transcribes, so that Voice is available. */
+async function connectOpenAi(page: Page) {
+  await page.goto("./#/settings");
+  await page.getByLabel("Provider").selectOption("openai");
+  await page.getByLabel(/API key/).fill("sk-test-123456");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByText("Saved.")).toBeVisible();
+}
+
+test("the microphone stops when its button goes away", async ({ page }) => {
+  await offline(page, []);
+  const listening = await watchMicrophones(page);
+  await connectOpenAi(page);
+  await page.goto("./#/log");
+  const start = page.getByRole("button", { name: "Start recording" });
+  await page.getByRole("tab", { name: "Voice" }).click();
+  await start.click();
+  await expect(page.getByText("Listening… tap to stop.")).toBeVisible();
+  expect(await listening()).toEqual([true]);
+  await page.getByRole("tab", { name: "Describe" }).click();
+  await expect.poll(listening).toEqual([false]);
+
+  await page.getByRole("tab", { name: "Voice" }).click();
+  await start.click();
+  await expect(page.getByText("Listening… tap to stop.")).toBeVisible();
+  await page.getByRole("button", { name: "Enter it by hand" }).click();
+  await expect.poll(listening).toEqual([false, false]);
+});
+
+test("a microphone allowed after leaving the page does not listen", async ({ page }) => {
+  await offline(page, []);
+  const listening = await watchMicrophones(page, 800);
+  await connectOpenAi(page);
+  await page.goto("./#/log");
+  await page.getByRole("tab", { name: "Voice" }).click();
+  await page.getByRole("button", { name: "Start recording" }).click();
+  await page.goto("./#/week");
+  await expect(page.getByRole("heading", { name: "This week" })).toBeVisible();
+  await expect.poll(listening).toEqual([false]);
+});
