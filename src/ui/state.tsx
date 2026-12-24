@@ -161,6 +161,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
       const timer = setTimeout(() => controller.abort(late), SYNC_TIMEOUT);
       return fetch(url, { ...init, signal: controller.signal }).finally(() => clearTimeout(timer));
     };
+    /** Turned off or changed in another tab while this ran, told or not: what is stored is followed. */
+    const left = async (config: SyncConfig) => {
+      if (!syncStored.current || (await db.syncsWith(config))) return false;
+      const saved = await db.loadSync();
+      if (syncConfig.current === config) follow(saved);
+      return true;
+    };
     const run = async () => {
       let config = current;
       setSync((s) => ({ ...s, syncing: true, error: null }));
@@ -177,9 +184,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
         do {
           again.current = false;
           const merged = await syncRepo(config, await db.exportSnapshot(), request);
-          if (syncConfig.current !== config) return false;
+          if (syncConfig.current !== config || (await left(config))) return false;
           await db.applySnapshot(merged);
           if (syncConfig.current !== config) return false;
+          if (again.current && (await left(config))) return false;
         } while (again.current);
         const now = Date.now();
         let kept = true;

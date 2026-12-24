@@ -1377,3 +1377,51 @@ test("asked about this week, the coach does not get a meal planned for a later o
   expect(sent[0]).toContain("Rice of today");
   expect(sent[0]).not.toContain("Stew of next week");
 });
+
+for (const button of ["Disconnect", "Delete all my data"]) {
+  test(`${button} in one tab stops a sync under way in one that was not told`, async ({
+    page,
+    context,
+  }) => {
+    const github = mockGitHub();
+    await offline(page, []);
+    await github(page);
+    await logByHand(page, "Shared lunch", "640");
+    await connectGitHub(page);
+    await expect(page.getByText(/Last synced/)).toBeVisible();
+    const other = await context.newPage();
+    await offline(other, []);
+    await github(other);
+    await other.addInitScript(() => Reflect.deleteProperty(globalThis, "BroadcastChannel"));
+    await other.goto("./#/settings");
+    await expect(other.getByText(/Last synced/)).toBeVisible();
+
+    // The next answer of GitHub takes its time in the other tab, which asks for one more round.
+    const sent: string[] = [];
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await other.route("https://api.github.com/**", async (route) => {
+      if (route.request().method() !== "OPTIONS") sent.push(route.request().method());
+      await held;
+      await route.fallback();
+    });
+    const look = () => document.dispatchEvent(new Event("visibilitychange"));
+    await other.evaluate(look);
+    await expect.poll(() => sent.length).toBe(1);
+    await other.evaluate(look);
+
+    await page.getByRole("button", { name: button }).click();
+    if (button !== "Disconnect") {
+      await page.getByRole("button", { name: "Yes, delete everything" }).click();
+    }
+    await expect(page.getByRole("button", { name: "Connect and sync" })).toBeVisible();
+    const before = (await storedMeals(page)).length;
+    await putMeal(page, "private", "Private dinner");
+    release();
+    await expect(other.getByRole("button", { name: "Connect and sync" })).toBeVisible();
+    expect(sent).toEqual(["GET"]);
+    expect(await storedMeals(page)).toHaveLength(before + 1);
+  });
+}
