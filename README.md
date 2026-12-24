@@ -9,11 +9,11 @@ no server: your meals stay in your browser.
 
 **→ [calorie-ai-tracker.maxgfr.fr](https://calorie-ai-tracker.maxgfr.fr/)**
 
-![A meal described in words, estimated by Claude Haiku 5.5, corrected in plain words, then the day, the week and the coach's answer](docs/demo.gif)
+[![Demo: a meal described in words becomes a list of foods with calories and macros, is corrected in plain words and saved, then the day, the week and the coach's idea for dinner](docs/demo.webp)](https://calorie-ai-tracker.maxgfr.fr/)
 
-A meal described in words, estimated, then corrected ("it was 3 eggs, not 2"), the day and the
-week, and the coach. Recorded on the live site with Claude Haiku 5.5, answers in French. Also as a
-[video](https://calorie-ai-tracker.maxgfr.fr/demo.mp4).
+The meals are sample data and the model is a local one. A longer
+[video](https://calorie-ai-tracker.maxgfr.fr/demo.mp4) shows it with Claude Haiku 5.5, answers in
+French.
 
 ## How it works
 
