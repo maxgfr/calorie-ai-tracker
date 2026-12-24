@@ -1189,6 +1189,7 @@ test("a conversation cleared since the copy was made comes back with it", async 
   await page.goto("./#/coach");
   await page.getByRole("button", { name: "Clear" }).click();
   await page.getByRole("button", { name: "Clear", exact: true }).click();
+  await expect(page.locator(".markdown")).toHaveCount(0);
   await askTheCoach(page, "And for lunch?", 1);
 
   await page.goto("./#/settings");
