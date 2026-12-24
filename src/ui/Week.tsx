@@ -95,7 +95,8 @@ export function Week({ date }: { date?: string | undefined }) {
                 >
                   {d.meals > 0 ? (
                     <>
-                      <span className="num mb-1 text-[11px] text-stone-500 dark:text-stone-400">
+                      {/* On the card's own color: the goal line passes behind the number, not through it. */}
+                      <span className="num relative mb-1 bg-white px-0.5 text-[11px] leading-4 text-stone-500 dark:bg-stone-900 dark:text-stone-400">
                         {Math.round(d.kcal)}
                       </span>
                       <span
